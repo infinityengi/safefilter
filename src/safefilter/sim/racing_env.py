@@ -104,7 +104,7 @@ class DynamicFialaVehicleEnv(Env[_GymArray, _GymArray]):  # type: ignore[misc, u
         reward = progress - _ACTION_CHANGE_WEIGHT * float(change @ change)
         if off_track:
             reward -= _OFF_TRACK_PENALTY
-        return self._observation(), reward, False, False, self._info(off_track)
+        return self._observation(), reward, False, False, self._info(off_track, progress)
 
     def _project(self) -> FloatArray:
         x, y, heading = map(float, self._state[:3])
@@ -134,11 +134,12 @@ class DynamicFialaVehicleEnv(Env[_GymArray, _GymArray]):  # type: ignore[misc, u
             dtype=np.float32,
         )
 
-    def _info(self, off_track: bool) -> dict[str, object]:
+    def _info(self, off_track: bool, progress_m: float = 0.0) -> dict[str, object]:
         return {
             "plant_state": self._state.copy(),
             "frenet_state": self._frenet.copy(),
             "off_track": off_track,
+            "progress_m": progress_m,
             "plant_params": self._params,
             "delay_ticks": self._delay_ticks,
         }

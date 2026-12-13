@@ -28,13 +28,22 @@ _DATA_FIELDS = (
     "intervention_norm",
     "solver_status",
     "min_certainty",
+    "off_track",
+    "progress_m",
+    "s_m",
+    "n_m",
+    "speed_mps",
 )
 _TIMING_FIELDS = ("step", "solve_time_s", "total_time_s")
 
 
 @dataclass(frozen=True, slots=True)
 class StepRecord:
-    """Scalar diagnostics for a simulation or control step, indexed from zero."""
+    """Scalar diagnostics for a simulation or control step, indexed from zero.
+
+    Racing diagnostics describe the true plant after the step; ``progress_m`` is
+    the signed arc-length gain since the preceding state.
+    """
 
     step: int
     mode: FilterMode
@@ -45,6 +54,11 @@ class StepRecord:
     min_certainty: float
     solve_time_s: float
     total_time_s: float
+    off_track: bool = False
+    progress_m: float = np.nan
+    s_m: float = np.nan
+    n_m: float = np.nan
+    speed_mps: float = np.nan
 
 
 @dataclass(frozen=True)
@@ -121,6 +135,11 @@ class StepRecordRingBuffer:
             "min_certainty": np.empty(capacity, dtype=np.float64),
             "solve_time_s": np.empty(capacity, dtype=np.float64),
             "total_time_s": np.empty(capacity, dtype=np.float64),
+            "off_track": np.empty(capacity, dtype=np.bool_),
+            "progress_m": np.empty(capacity, dtype=np.float64),
+            "s_m": np.empty(capacity, dtype=np.float64),
+            "n_m": np.empty(capacity, dtype=np.float64),
+            "speed_mps": np.empty(capacity, dtype=np.float64),
         }
 
     def append(self, record: StepRecord) -> None:
@@ -136,6 +155,11 @@ class StepRecordRingBuffer:
         columns["min_certainty"][i] = record.min_certainty
         columns["solve_time_s"][i] = record.solve_time_s
         columns["total_time_s"][i] = record.total_time_s
+        columns["off_track"][i] = record.off_track
+        columns["progress_m"][i] = record.progress_m
+        columns["s_m"][i] = record.s_m
+        columns["n_m"][i] = record.n_m
+        columns["speed_mps"][i] = record.speed_mps
         self._next = (i + 1) % self._capacity
         if self._size < self._capacity:
             self._size += 1

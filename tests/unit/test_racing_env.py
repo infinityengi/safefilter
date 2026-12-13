@@ -48,6 +48,29 @@ def test_seeded_rollout_replays_all_500_steps(circle: Track) -> None:
     assert not data_equivalence(start[1], env.reset(seed=6)[1], exact=True)
 
 
+@pytest.mark.parametrize("direction", [1, -1])
+def test_step_progress_is_signed_across_start_line(circle: Track, direction: int) -> None:
+    from safefilter.sim import DynamicFialaVehicleEnv
+
+    env = DynamicFialaVehicleEnv(circle)
+    s = circle.length_m - 0.05 if direction == 1 else 0.05
+    heading = 0.0 if direction == 1 else np.pi
+    state = np.array([*circle.frenet_to_cartesian(s, 0.0, heading), 5.0, 0.0, 0.0, 0.0])
+    _, info = env.reset(seed=3, options={"initial_state": state})
+    start_s = info["frenet_state"][0]
+    progress = []
+    for _ in range(10):
+        _, _, _, _, info = env.step(np.zeros(2, dtype=np.float32))
+        progress.append(info["progress_m"])
+
+    raw_displacement = info["frenet_state"][0] - start_s
+    assert direction * raw_displacement < -circle.length_m / 2
+    assert all(direction * gain > 0 for gain in progress)
+    assert sum(progress) == pytest.approx(
+        raw_displacement + direction * circle.length_m, abs=1e-9, rel=0
+    )
+
+
 @pytest.mark.parametrize(("offset", "off_track"), [(4.0, False), (4.01, True), (-3.01, True)])
 def test_vehicle_footprint_defines_corridor(circle: Track, offset: float, off_track: bool) -> None:
     from safefilter.sim import DynamicFialaVehicleEnv

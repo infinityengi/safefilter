@@ -1,0 +1,18 @@
+defaults:
+  - _self_
+  - override hydra/job_logging: stdout
+
+seed: 0
+n_transitions: 100000
+n_ood_transitions: 500  # per OOD set, outside n_transitions
+episode_steps: 10000
+calibration_fraction: 0.2
+track_dir: data/tracks
+output_dir: runs/data
+
+hydra:
+  run:
+    dir: .
+  job:
+    chdir: false
+  output_subdir: null

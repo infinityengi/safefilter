@@ -1,13 +1,14 @@
 """Run paired-seed racing episodes and write reproducible benchmark artifacts."""
 
 import logging
+import math
 import random
 from dataclasses import replace
 from pathlib import Path
 
 import hydra
 import numpy as np
-from drivers import PurePursuitDriver
+from drivers import PurePursuitDriver, SacDriver
 from hydra.utils import to_absolute_path
 from numpy.typing import NDArray
 from omegaconf import DictConfig, OmegaConf
@@ -170,6 +171,14 @@ def main(cfg: DictConfig) -> None:
     resolved = OmegaConf.to_container(cfg, resolve=True, throw_on_missing=True)
     if not isinstance(resolved, dict):
         raise TypeError("resolved run configuration must be a mapping")
+    policy = cfg.policy
+    sac_driver = None
+    if policy.type == "sac":
+        sac_driver = SacDriver(Path(to_absolute_path(policy.checkpoint)), sha256=policy.sha256)
+        resolved["policy"] = {**policy, "sha256": sac_driver.sha256}
+    elif policy.type != "pure_pursuit":
+        raise ValueError(f"unsupported racing policy type: {policy.type}")
+
     output = Path(to_absolute_path(cfg.output_root)) / experiment.name
     vehicle_width_m = cfg.env.vehicle_width_m
     for variant in experiment.variants:
@@ -189,17 +198,34 @@ def main(cfg: DictConfig) -> None:
         try:
             for index, seed in enumerate(seeds):
                 random.seed(seed)
-                driver = PurePursuitDriver(
-                    env.track, action_scale=env.action_scale, seed=seed, **cfg.policy
-                )
+                pursuit = None
+                if sac_driver is None:
+                    pursuit = PurePursuitDriver(
+                        env.track,
+                        action_scale=env.action_scale,
+                        seed=seed,
+                        overspeed_factor=policy.overspeed_factor,
+                        friction=policy.friction,
+                    )
                 records = StepRecordRingBuffer(experiment.max_steps)
-                _, info = wrapped.reset(seed=seed)
+                observation, info = wrapped.reset(seed=seed)
+                frenet = np.asarray(info["frenet_state"], dtype=np.float64)
                 for step in range(experiment.max_steps):
-                    action = driver(np.asarray(info["frenet_state"], dtype=np.float64))
-                    _, _, terminated, truncated, info = wrapped.step(action)
+                    if pursuit is not None:
+                        action = pursuit(frenet)
+                    else:
+                        assert sac_driver is not None
+                        action = sac_driver(observation)
+                    observation, _, terminated, truncated, info = wrapped.step(action)
                     result = info["filter"]
                     if not isinstance(result, FilterResult):
                         raise TypeError("the racing harness must supply a FilterResult")
+                    frenet = np.asarray(info["frenet_state"], dtype=np.float64)
+                    off_track, progress_m = info["off_track"], info["progress_m"]
+                    if not isinstance(off_track, bool) or not isinstance(progress_m, float):
+                        raise TypeError(
+                            "racing info must supply bool off_track and float progress_m"
+                        )
                     records.append(
                         StepRecord(
                             step=step,
@@ -211,6 +237,11 @@ def main(cfg: DictConfig) -> None:
                             min_certainty=result.min_certainty,
                             solve_time_s=result.solve_time_s,
                             total_time_s=result.total_time_s,
+                            off_track=off_track,
+                            progress_m=progress_m,
+                            s_m=float(frenet[0]),
+                            n_m=float(frenet[1]),
+                            speed_mps=math.hypot(frenet[3], frenet[4]),
                         )
                     )
                     if terminated or truncated:

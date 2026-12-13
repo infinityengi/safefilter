@@ -1,6 +1,9 @@
-"""Scripted racing planners for evaluation without a trained policy."""
+"""Scripted and frozen-policy racing drivers for evaluation."""
 
+import hashlib
+from io import BytesIO
 from math import atan, cos, isfinite, sin, sqrt
+from pathlib import Path
 
 import numpy as np
 from numpy.typing import NDArray
@@ -47,3 +50,29 @@ class PurePursuitDriver:
         corner_speed = min(40.0, sqrt(self._friction * 9.81 / max(curvature, 1e-6)))
         drive = 1000.0 * (self._overspeed_factor * corner_speed - vx)
         return np.clip(np.array([drive, steer]) / self._scale, -1.0, 1.0).astype(np.float32)
+
+
+class SacDriver:
+    """Run a verified, frozen SAC checkpoint on racing observations."""
+
+    def __init__(self, checkpoint: Path, *, sha256: str | None = None) -> None:
+        """Verify the archive against the pinned digest or the trainer's sidecar before loading."""
+        expected = (
+            checkpoint.with_suffix(".sha256").read_text(encoding="utf-8").strip()
+            if sha256 is None
+            else sha256
+        )
+        archive = checkpoint.read_bytes()
+        self.sha256 = hashlib.sha256(archive).hexdigest()
+        if self.sha256 != expected.lower():
+            raise ValueError(f"SAC checkpoint SHA-256 mismatch: {checkpoint}")
+
+        from stable_baselines3 import SAC
+
+        with BytesIO(archive) as verified:
+            self._model = SAC.load(verified, device="cpu")
+
+    def __call__(self, observation: NDArray[np.float32]) -> NDArray[np.float32]:
+        """Predict normalized ``[drive, steer]`` from one environment observation."""
+        action, _ = self._model.predict(observation, deterministic=True)
+        return np.asarray(action, dtype=np.float32)

@@ -47,6 +47,21 @@ def test_baselines_log_identical_schemas_and_paired_seeds(tmp_path: Path) -> Non
                 table = pq.read_table(path)
                 reference = pq.read_schema(run / VARIANTS[0] / f"episode_0000{suffix}.parquet")
                 assert table.schema.equals(reference), (variant, name, table.schema, reference)
+                if not suffix:
+                    assert table.column_names == [
+                        "step",
+                        "mode",
+                        "reason",
+                        "intervened",
+                        "intervention_norm",
+                        "solver_status",
+                        "min_certainty",
+                        "off_track",
+                        "progress_m",
+                        "s_m",
+                        "n_m",
+                        "speed_mps",
+                    ]
                 assert table.num_rows > 1
                 manifest = json.loads(path.with_suffix(".manifest.json").read_text())
                 assert manifest["seeds"] == {"master": 42, "episodes": seeds, "episode": seed}

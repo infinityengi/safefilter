@@ -1,5 +1,6 @@
 import hashlib
 import json
+import math
 import subprocess
 import sys
 from dataclasses import replace
@@ -38,7 +39,12 @@ def test_flush_keeps_latest_records_in_order_and_separates_timing(tmp_path: Path
             total_time_s=2 * solve_time,
         )
         for step in range(3):
-            buffer.append(replace(record, step=step))
+            sample = replace(record, step=step)
+            if step == 2:
+                sample = replace(
+                    sample, off_track=True, progress_m=-0.1, s_m=20.0, n_m=-4.0, speed_mps=5.0
+                )
+            buffer.append(sample)
         buffer.flush(path, manifest)
 
     assert len({hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}) == 1
@@ -51,8 +57,13 @@ def test_flush_keeps_latest_records_in_order_and_separates_timing(tmp_path: Path
         "intervention_norm",
         "solver_status",
         "min_certainty",
+        "off_track",
+        "progress_m",
+        "s_m",
+        "n_m",
+        "speed_mps",
     ]
-    assert data.to_pydict() == {
+    assert data.select(data.column_names[:7]).to_pydict() == {
         "step": [1, 2],
         "mode": [1, 1],
         "reason": ["solver_failed", "solver_failed"],
@@ -61,6 +72,11 @@ def test_flush_keeps_latest_records_in_order_and_separates_timing(tmp_path: Path
         "solver_status": [4, 4],
         "min_certainty": [0.25, 0.25],
     }
+    assert data["off_track"].to_pylist() == [False, True]
+    for name, value in {"progress_m": -0.1, "s_m": 20.0, "n_m": -4.0, "speed_mps": 5.0}.items():
+        default, actual = data[name].to_pylist()
+        assert math.isnan(default)
+        assert actual == value
     for path, solve_time in zip(paths, (0.001, 0.001, 0.004), strict=True):
         timing_path = path.with_suffix(".timing.parquet")
         timing = pq.read_table(timing_path)
@@ -89,4 +105,7 @@ def test_empty_flush_preserves_typed_schema(tmp_path: Path) -> None:
     data = pq.read_table(path)
     assert data.num_rows == 0
     assert data.schema.field("reason").type == pa.string()
+    assert data.schema.field("off_track").type == pa.bool_()
+    for name in ("progress_m", "s_m", "n_m", "speed_mps"):
+        assert data.schema.field(name).type == pa.float64()
     assert pq.read_table(path.with_suffix(".timing.parquet")).num_rows == 0

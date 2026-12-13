@@ -1,0 +1,10 @@
+defaults:
+  - override /policy@_global_.policy: sac
+  - _self_
+
+name: unfiltered_sac_smoke
+master_seed: 42
+episodes: 2
+max_steps: 10
+variants: [B0_no_filter]
+allow_synthetic_track: true

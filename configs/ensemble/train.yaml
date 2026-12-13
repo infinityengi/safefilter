@@ -1,0 +1,21 @@
+defaults:
+  - _self_
+  - override hydra/job_logging: stdout
+
+name: residual
+dataset_dir: runs/data
+output_dir: runs/ensemble
+seed: 0
+epochs: 80
+batch_size: 256
+learning_rate: 0.001
+weight_decay: 0.0001
+beta: 0.0  # Set to 0.5 for beta-NLL.
+joint_coverage: 0.95
+
+hydra:
+  run:
+    dir: .
+  job:
+    chdir: false
+  output_subdir: null

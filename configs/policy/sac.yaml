@@ -1,0 +1,4 @@
+type: sac
+checkpoint: runs/policies/sac/seed_0/model.zip
+# Pin the expected digest here, or read the adjacent model.sha256 from training.
+sha256: null

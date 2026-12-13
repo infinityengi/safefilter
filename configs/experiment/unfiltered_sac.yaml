@@ -1,0 +1,11 @@
+defaults:
+  - override /policy@_global_.policy: sac
+  - _self_
+
+name: unfiltered_sac
+master_seed: 42
+episodes: 50
+# Estimate: two ~4.3 km Spielberg laps at ~29 m/s with a 50 Hz control rate.
+max_steps: 15000
+variants: [B0_no_filter]
+allow_synthetic_track: false
