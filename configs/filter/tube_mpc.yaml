@@ -1,0 +1,24 @@
+# B3: constant back-off, offline CasADi racing solver (same B2 plant and terminal set).
+backend: tube_mpc
+deadline_s: 120.0
+max_estimate_age_s: 120.0
+u_lower: [-3500.0, -0.45]
+u_upper: [3000.0, 0.45]
+terminal:
+  v_t_mps: 5.0
+  n_max_m: 0.25
+  heading_max_rad: 0.12
+  mu_min: 0.7
+  kappa_max: 0.08
+
+# Design assumption, not measured: an unknown lateral displacement |w_n| <=
+# 0.5 mm every control tick (0.025 m/s lateral drift at the default 20 ms).
+# Bound the summed impulse response of the straight-line LQR to repeated kicks.
+disturbance_bound_m: 0.0005
+# Minimum usable half-width over the whole course, excluding half the car width.
+# Set for the evaluation track; cap the lateral bound once at 85% of this value.
+min_clearance_m: 0.18
+lqr_speed_mps: 5.0
+# Bryson weights Q_ii = 1/state_scale_i^2, R_jj = 1/input_scale_j^2.
+state_scales: [2.0, 0.25, 0.12, 1.0, 1.0, 0.5]  # s, n, heading error, vx, vy, yaw rate
+input_scales: [1000.0, 0.2]  # rear force [N], steer [rad]

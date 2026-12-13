@@ -9,15 +9,20 @@ import hydra
 import numpy as np
 from drivers import PurePursuitDriver
 from hydra.utils import to_absolute_path
+from numpy.typing import NDArray
 from omegaconf import DictConfig, OmegaConf
 
 from safefilter import FilterConfig, FilterResult, RunManifest, SafetyFilter
 from safefilter.backup import CentrelineBrake
+from safefilter.baselines import OracleMpc, TubeMpc
+from safefilter.baselines.ecbf_qp import RacingEcbfQp
 from safefilter.constraints import LowSpeedTerminalSet, TrackCorridor
 from safefilter.logging import StepRecord, StepRecordRingBuffer
 from safefilter.models import FrenetBicycle, Track
 from safefilter.sim.racing_env import DynamicFialaVehicleEnv
+from safefilter.sim.sensors import DelayFIFO
 from safefilter.solvers import CasadiRacingBackend
+from safefilter.types import FloatArray
 from safefilter.wrappers import SafeGymWrapper
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -25,16 +30,26 @@ _SPIELBERG_CSV = "data/tracks/Spielberg.csv"
 _LOG = logging.getLogger(__name__)
 
 
-def _make_filter(
-    cfg: DictConfig, env: DynamicFialaVehicleEnv, vehicle_width_m: float
-) -> SafetyFilter | None:
-    if cfg.backend == "none":
-        return None
-    if cfg.backend != "casadi":
-        raise ValueError(f"unsupported racing filter backend: {cfg.backend}")
+class _TrackEcbfQp(RacingEcbfQp):
+    def filter(
+        self,
+        x_hat: FloatArray,
+        u_plan: FloatArray,
+        t_meas: float,
+        P_est: FloatArray | None = None,
+        context: dict[str, object] | None = None,
+    ) -> FilterResult:
+        """Supply the instantaneous corridor instead of an MPC stage preview."""
+        track = None if context is None else context.get("track")
+        if not isinstance(track, Track):
+            raise TypeError("ECBF-QP context must contain a Track")
+        s = float(x_hat[0])
+        params = np.array([track.curvature(s), *track.widths(s)])
+        return super().filter(x_hat, u_plan, t_meas, P_est, {"params": params})
 
-    model = FrenetBicycle()
-    config = FilterConfig(
+
+def _mpc_config(cfg: DictConfig) -> FilterConfig:
+    return FilterConfig(
         deadline_s=cfg.deadline_s,
         max_estimate_age_s=cfg.max_estimate_age_s,
         use_ensemble_tightening=False,
@@ -42,15 +57,90 @@ def _make_filter(
         use_estimation_tightening=False,
         use_certainty_constraint=False,
     )
-    backend = CasadiRacingBackend(
-        model,
-        TrackCorridor(vehicle_width_m),
-        LowSpeedTerminalSet(**cfg.terminal),
-        np.asarray(cfg.u_lower, dtype=np.float64),
-        np.asarray(cfg.u_upper, dtype=np.float64),
-        config,
-    )
-    backup = CentrelineBrake(env.track.curvature, -cfg.u_lower[0], cfg.u_upper[1])
+
+
+class _OracleRacingEnv(DynamicFialaVehicleEnv):
+    def __init__(self, track: Track | None, vehicle_width_m: float, cfg: DictConfig) -> None:
+        super().__init__(track, vehicle_width_m=vehicle_width_m)
+        self._oracle = OracleMpc(
+            self.track,
+            TrackCorridor(vehicle_width_m),
+            LowSpeedTerminalSet(**cfg.terminal),
+            CentrelineBrake(self.track.curvature, -cfg.u_lower[0], cfg.u_upper[1]),
+            u_lower=np.asarray(cfg.u_lower, dtype=np.float64),
+            u_upper=np.asarray(cfg.u_upper, dtype=np.float64),
+            config=_mpc_config(cfg),
+        )
+        self._oracle_info: dict[str, object] | None = None
+
+    def reset(
+        self, *, seed: int | None = None, options: dict[str, object] | None = None
+    ) -> tuple[NDArray[np.float32], dict[str, object]]:
+        """Keep the paired plant draw but remove the command delay and jitter."""
+        obs, info = super().reset(seed=seed, options=options)
+        self._delay = DelayFIFO(np.zeros(2), delay_ticks=0)
+        self._delay_ticks = 0
+        self._oracle.reset(info)
+        self._oracle_info = {**info, "delay_ticks": 0}
+        return obs, self._oracle_info
+
+    def step(
+        self, action: NDArray[np.float32]
+    ) -> tuple[NDArray[np.float32], float, bool, bool, dict[str, object]]:
+        """Use privileged state and apply the result through the zero-delay plant."""
+        if self._oracle_info is None:
+            raise RuntimeError("reset must be called before step")
+        scale = np.asarray(self.action_scale)
+        result = self._oracle.filter(self._oracle_info, action * scale)
+        obs, reward, terminated, truncated, info = super().step(
+            (result.u_safe / scale).astype(np.float32)
+        )
+        self._oracle_info = info
+        return obs, reward, terminated, truncated, {**info, "filter": result}
+
+
+def _make_filter(
+    cfg: DictConfig, env: DynamicFialaVehicleEnv, vehicle_width_m: float
+) -> SafetyFilter | RacingEcbfQp | None:
+    if cfg.backend == "none":
+        return None
+    if cfg.backend not in {"casadi", "ecbf_qp", "tube_mpc"}:
+        raise ValueError(f"unsupported racing filter backend: {cfg.backend}")
+
+    model = FrenetBicycle()
+    corridor = TrackCorridor(vehicle_width_m)
+    lower = np.asarray(cfg.u_lower, dtype=np.float64)
+    upper = np.asarray(cfg.u_upper, dtype=np.float64)
+    if cfg.backend == "ecbf_qp":
+        return _TrackEcbfQp(
+            model,
+            corridor,
+            u_min=lower,
+            u_max=upper,
+            brake_input=np.asarray(cfg.brake_input, dtype=np.float64),
+            k0=cfg.k0,
+            k1=cfg.k1,
+        )
+
+    config = _mpc_config(cfg)
+    terminal = LowSpeedTerminalSet(**cfg.terminal)
+    backup = CentrelineBrake(env.track.curvature, -lower[0], upper[1])
+    if cfg.backend == "tube_mpc":
+        return TubeMpc(
+            model,
+            corridor,
+            terminal,
+            backup,
+            u_lower=lower,
+            u_upper=upper,
+            disturbance_bound_m=cfg.disturbance_bound_m,
+            min_clearance_m=cfg.min_clearance_m,
+            lqr_speed_mps=cfg.lqr_speed_mps,
+            state_scales=cfg.state_scales,
+            input_scales=cfg.input_scales,
+            config=config,
+        )
+    backend = CasadiRacingBackend(model, corridor, terminal, lower, upper, config)
     return SafetyFilter(model, backend, backup, config=config)
 
 
@@ -84,8 +174,12 @@ def main(cfg: DictConfig) -> None:
     vehicle_width_m = cfg.env.vehicle_width_m
     for variant in experiment.variants:
         variant_dir = output / variant
-        env = DynamicFialaVehicleEnv(track, vehicle_width_m=vehicle_width_m)
-        wrapped = SafeGymWrapper(env, _make_filter(cfg.filters[variant], env, vehicle_width_m))
+        filter_cfg = cfg.filters[variant]
+        if filter_cfg.backend == "oracle_mpc":
+            env = wrapped = _OracleRacingEnv(track, vehicle_width_m, filter_cfg)
+        else:
+            env = DynamicFialaVehicleEnv(track, vehicle_width_m=vehicle_width_m)
+            wrapped = SafeGymWrapper(env, _make_filter(filter_cfg, env, vehicle_width_m))
         variant_dir.mkdir(parents=True, exist_ok=True)
         manifest = RunManifest.capture(
             _ROOT,
@@ -105,7 +199,7 @@ def main(cfg: DictConfig) -> None:
                     _, _, terminated, truncated, info = wrapped.step(action)
                     result = info["filter"]
                     if not isinstance(result, FilterResult):
-                        raise TypeError("SafeGymWrapper must supply a FilterResult")
+                        raise TypeError("the racing harness must supply a FilterResult")
                     records.append(
                         StepRecord(
                             step=step,

@@ -11,11 +11,11 @@ constant-margin tube MPC (B3), oracle MPC (B4).
 `configs/filter/`, unit tests (CBF-QP keeps a 1-D toy safe; tube margin constant).
 
 ## Agent gate
-```bash
-make verify
-uv run --extra bench python benchmarks/run_mc.py experiment=baselines_smoke
-```
-Same harness, **same seeds**, same log schema for every baseline (guide M9).
+- [x] `make verify` — 168 tests passed, 15 skipped; lint, format, and type checks passed.
+- [x] `uv run --extra bench python benchmarks/run_mc.py experiment=baselines_smoke` —
+  B0–B4 ran on the same harness (5 variants, 10 episodes), with master seed `42` and
+  the same two episode seeds (`16138347438539916964`, `134183728835869882`) per variant.
+  Step and timing Parquet schemas matched across all episodes.
 
 ## Evidence gate
 Runs as part of M12's full sweep.

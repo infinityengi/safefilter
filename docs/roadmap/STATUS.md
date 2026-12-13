@@ -18,7 +18,7 @@ after the evidence gate) · `blocked` (write why in Notes).
 | M6 | [Ensemble](M06-ensemble.md) | 3 | M2, M4 | todo | evidence gate needs workstation |
 | M7 | [Uncertainty tightening](M07-uncertainty-tightening.md) | 2/3 | M3, M5, M6 | todo | |
 | M8 | [Latency + estimator tightening](M08-latency-estimator-tightening.md) | 3 | M7 | todo | |
-| M9 | [Baselines](M09-baselines.md) | 2 | M4 | todo | can run in parallel with M5–M8 |
+| M9 | [Baselines](M09-baselines.md) | 2 | M4 | agent-done | `make verify`: 168 passed, 15 skipped. Smoke: 5 variants (B0–B4), 2 shared episode seeds per variant (master seed 42), 10 episodes with matching schemas. Evidence gate runs in M12's full sweep. |
 | M10 | [Packaging + docs](M10-packaging-docs.md) | 6 | M1 | todo | can start early; finish after M8 |
 | M11 | [ROS 2 node](M11-ros2-node.md) | 5 | M1 | todo | needs `make docker-build-ros` |
 | M12 | [Final experiments + video](M12-final-experiments.md) | 4/6 | M8, M9, M10, M11 | todo | CLAIX for the full sweep |

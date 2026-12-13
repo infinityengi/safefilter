@@ -1,0 +1,11 @@
+# B1: instantaneous, local ECBF-QP on the nominal Frenet bicycle.
+backend: "ecbf_qp"  # Select the racing corridor adapter.
+vehicle_width_m: 1.8  # Physical width (m); only half the width is subtracted at each face.
+u_lower: [-3500.0, -0.45]  # Rear force (N) and steer (rad) lower limits, shared with B2.
+u_upper: [3000.0, 0.45]  # Rear force (N) and steer (rad) upper limits, shared with B2.
+brake_input: [-3500.0, 0.0]  # Max braking and neutral steering when the local solve fails.
+k0: 4.0  # Clearance gain (1/s^2): product of the -4/s and -1/s design poles.
+k1: 5.0  # Clearance-rate gain (1/s): sum of the pole magnitudes, without oscillatory poles.
+# The 0.25 s and 1 s time constants are initial design settings: one responds
+# to lateral closure and one makes the clearance response gentler. They are
+# not fitted to a violation target and add no geometric or uncertainty margin.

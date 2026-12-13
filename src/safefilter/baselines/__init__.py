@@ -1,7 +1,7 @@
-"""Comparison methods run through the same harness and seeds.
+"""Comparison methods run through the same harness and seeds."""
 
-Planned modules
----------------
-- cbf_qp.py: relative-degree-2 exponential CBF-QP (M9)
-- tube_mpc.py: constant-margin + LQR feedback tube baseline (M9)
-"""
+from safefilter.baselines.ecbf_qp import EcbfQp
+from safefilter.baselines.oracle import OracleMpc
+from safefilter.baselines.tube_mpc import TubeMpc
+
+__all__ = ["EcbfQp", "OracleMpc", "TubeMpc"]

@@ -1,0 +1,12 @@
+# B4 offline reference: direct 50 Hz actuation, exact state and episode PlantParams.
+backend: oracle_mpc
+deadline_s: 120.0
+max_estimate_age_s: 120.0
+u_lower: [-3500.0, -0.45]
+u_upper: [3000.0, 0.45]
+terminal:
+  v_t_mps: 5.0
+  n_max_m: 0.25
+  heading_max_rad: 0.12
+  mu_min: 0.7
+  kappa_max: 0.08

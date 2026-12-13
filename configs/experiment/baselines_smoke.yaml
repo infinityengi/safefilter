@@ -1,0 +1,12 @@
+defaults:
+  - /filter@_global_.filters.B1_ecbf_qp: ecbf_qp
+  - /filter@_global_.filters.B3_tube_mpc: tube_mpc
+  - /filter@_global_.filters.B4_oracle_mpc: oracle_mpc
+  - _self_
+
+name: baselines_smoke
+master_seed: 42
+episodes: 2
+max_steps: 8
+variants: [B0_no_filter, B1_ecbf_qp, B2_nominal_psf, B3_tube_mpc, B4_oracle_mpc]
+allow_synthetic_track: true
