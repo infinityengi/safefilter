@@ -6,34 +6,47 @@ import casadi as ca
 import numpy as np
 
 from safefilter.config import FilterConfig
-from safefilter.constraints import BoxConstraints, StandstillTerminalSet
+from safefilter.constraints import BoxConstraints, BoxTerminalSet, StandstillTerminalSet
 from safefilter.types import DynamicsModel, FloatArray, SolverBackend
+
+
+def _terminal_bounds(
+    model: DynamicsModel, box: BoxConstraints, terminal_set: BoxTerminalSet | StandstillTerminalSet
+) -> tuple[FloatArray, FloatArray]:
+    """Intersect the terminal set with the path bounds at the final state."""
+    if box.x_lower.shape != (model.n_x,) or box.u_lower.shape != (model.n_u,):
+        raise ValueError("state and input boxes must match the model dimensions")
+    if isinstance(terminal_set, StandstillTerminalSet):
+        lower = np.array([terminal_set.box.x_lower[0], 0.0])
+        upper = np.array([terminal_set.box.x_upper[0], 0.0])
+    else:
+        lower, upper = terminal_set.x_lower, terminal_set.x_upper
+    if lower.shape != (model.n_x,):
+        raise ValueError("terminal set must match the model state dimension")
+    lower, upper = np.maximum(lower, box.x_lower), np.minimum(upper, box.x_upper)
+    if np.any(lower > upper):
+        raise ValueError("state box and terminal set must intersect")
+    return lower, upper
 
 
 class CasadiSolverBackend(SolverBackend):
     """Solve the box-constrained toy OCP using a reusable Opti problem.
 
-    The model must supply a parameter-free continuous derivative for the
-    standstill state ``[position, velocity]``. The caller supplies the
-    delay-compensated initial state; tightening and certainty are not used.
+    The model must supply a parameter-free continuous derivative. The caller
+    supplies the delay-compensated initial state; tightening and certainty are not used.
     """
 
     def __init__(
         self,
         model: DynamicsModel,
         box: BoxConstraints,
-        terminal_set: StandstillTerminalSet,
+        terminal_set: BoxTerminalSet | StandstillTerminalSet,
         config: FilterConfig | None = None,
     ) -> None:
         config = config if config is not None else FilterConfig()
         self._x_shape = (config.horizon + 1, model.n_x)
         self._u_shape = (config.horizon, model.n_u)
-        if model.n_x != 2 or box.x_lower.shape != (model.n_x,) or box.u_lower.shape != (model.n_u,):
-            raise ValueError("box and standstill set must match the model dimensions")
-        terminal_lower = np.maximum(box.x_lower, [terminal_set.box.x_lower[0], 0.0])
-        terminal_upper = np.minimum(box.x_upper, [terminal_set.box.x_upper[0], 0.0])
-        if (terminal_lower > terminal_upper).any():
-            raise ValueError("state box and standstill terminal set must intersect")
+        terminal_lower, terminal_upper = _terminal_bounds(model, box, terminal_set)
         self._box = box
 
         x_sym, u_sym, p_sym, xdot = model.casadi_dynamics()

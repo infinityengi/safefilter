@@ -86,6 +86,10 @@ warn_unreachable = true
 module = ["casadi.*", "acados_template.*", "scipy.*", "torch.*", "gymnasium.*", "stable_baselines3.*"]
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+module = ["pyarrow.*", "pandas.*", "hydra.*", "omegaconf.*"]
+ignore_missing_imports = true
+
 # ---------------------------------------------------------------- pytest
 [tool.pytest.ini_options]
 minversion = "8.0"
@@ -96,6 +100,7 @@ markers = [
     "slow: takes more than ~10 s; skipped unless --runslow",
     "learn: needs the [learn] extra (torch)",
     "rl: needs the [rl] extra (gymnasium, stable-baselines3)",
+    "bench: needs the [bench] extra (pyarrow, hydra, pandas)",
 ]
 timeout = 300
 filterwarnings = [

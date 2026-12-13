@@ -1,0 +1,50 @@
+import numpy as np
+
+from safefilter.backup import CentrelineBrake
+from safefilter.config import FilterConfig
+from safefilter.constraints import LowSpeedTerminalSet, TrackCorridor
+from safefilter.models import FrenetBicycle
+
+
+def test_default_horizon_covers_braking_for_racing_envelope():
+    terminal = LowSpeedTerminalSet(2.0, 0.25, 0.12, mu_min=0.7, kappa_max=0.08)
+    brake = CentrelineBrake(lambda _: 0.0, brake_force_n=3500.0, steer_limit_rad=0.45)
+    v_max = 5.0  # Test operating envelope, not a calibrated racing speed limit.
+    x = np.array([0.0, 0.0, 0.0, v_max, 0.0, 0.0])
+    a_brake = -FrenetBicycle().derivative(x, brake(x))[3]
+    assert FilterConfig().time_steps.sum() >= (v_max - terminal.v_t_mps) / a_brake
+
+
+def test_brake_centres_with_bounded_steering_and_does_not_command_reverse_at_rest():
+    brake = CentrelineBrake(lambda _: 0.0, brake_force_n=3500.0, steer_limit_rad=0.45)
+    for n in (-2.0, 2.0):
+        force, steer = brake(np.array([0.0, n, 0.0, 1.0, 0.0, 0.0]))
+        assert force == -3500
+        assert steer == -np.sign(n) * 0.45
+    np.testing.assert_array_equal(brake(np.zeros(6)), np.zeros(2))
+
+
+def test_brake_rollouts_from_seeded_terminal_states_stay_inside_corridor(rng):
+    corridor = TrackCorridor(vehicle_width_m=1.8)
+    terminal = LowSpeedTerminalSet(2.0, 0.25, 0.12, mu_min=0.7, kappa_max=0.08)
+    widths = np.array([1.35, 1.45])
+    arcs = [
+        (
+            FrenetBicycle(kappa),
+            CentrelineBrake(
+                lambda _, kappa=kappa: kappa, brake_force_n=3500.0, steer_limit_rad=0.45
+            ),
+        )
+        for kappa in (0.08, -0.08)
+    ]
+    for i in range(100):
+        model, brake = arcs[i % len(arcs)]
+        x = rng.uniform([0, -0.25, -0.12, 0.1, -0.15, -0.2], [10, 0.25, 0.12, 2, 0.15, 0.2])
+        assert terminal.contains(x)
+        assert corridor.contains(x, widths)
+        for _ in range(250):
+            x = model.step(x, brake(x), 0.005)
+            assert corridor.contains(x, widths)
+            if x[3] < 0.1:
+                break
+        assert 0 <= x[3] < 0.1

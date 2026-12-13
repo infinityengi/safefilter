@@ -63,7 +63,7 @@ class SafetyFilter:
             if self.config.max_estimate_age_s is None
             else self.config.max_estimate_age_s
         )
-        self._margins = np.zeros((N + 1, 2 * (nx + nu)))
+        self._margins = np.zeros((N + 1, getattr(solver, "margin_count", 2 * (nx + nu))))
         self._margins.setflags(write=False)
         self._no_prediction = np.full((N + 1, nx), np.nan)
         self._no_prediction.setflags(write=False)
@@ -91,6 +91,9 @@ class SafetyFilter:
         self._last_x[:] = x0
         self._next = self.config.horizon
         self._supervisor = self._new_supervisor()
+        reset_warm_start = getattr(self.solver, "reset_warm_start", None)
+        if reset_warm_start is not None:
+            reset_warm_start()
 
     def filter(
         self,
@@ -114,11 +117,12 @@ class SafetyFilter:
         P_est
             Estimator covariance of ``x_hat`` (enables estimator tightening).
         context
-            Time-varying problem data, e.g. local track curvature or obstacles.
+            Optional stage-major ``params`` and ``margins`` arrays. Racing uses
+            ``[curvature, right_width, left_width]`` and ``[right, left]`` back-offs.
 
         Notes
         -----
-        The nominal OCP has hard box constraints and no uncertainty margins.
+        Without supplied margins the nominal OCP uses zero back-offs.
         Predictions borrow backend storage and should be copied if retained beyond
         the next solve. The applied input is independent of the backend's buffers.
         """
@@ -134,13 +138,23 @@ class SafetyFilter:
         if finite_x:
             self._last_x[:] = x_hat
 
-        status, solve_time_s, residual = -1, 0.0, 0.0
+        status, solve_time_s, residual, max_slack = -1, 0.0, 0.0, 0.0
+        margins = self._margins
+        params = None
+        if context is not None:
+            if "margins" in context:
+                margins = np.asarray(context["margins"], dtype=np.float64)
+                if margins.shape != self._margins.shape:
+                    raise ValueError("margins must match the backend's stage and constraint counts")
+            if "params" in context:
+                params = np.asarray(context["params"], dtype=np.float64)
         states, inputs = self._no_prediction, self._plan
         if not (invalid or stale):
             before_solve = monotonic()
-            status, states, inputs = self.solver.solve(x_hat, u_plan, self._margins)
+            status, states, inputs = self.solver.solve(x_hat, u_plan, margins, params)
             solve_time_s = float(getattr(self.solver, "solve_time_s", monotonic() - before_solve))
             if status == 0:
+                max_slack = float(getattr(self.solver, "max_slack", 0.0))
                 if states.shape != self._finite_x.shape or inputs.shape != self._plan.shape:
                     raise ValueError("solver trajectories must match the horizon and model")
                 # Failed solves deliberately return NaN placeholders; only inspect live iterates.
@@ -153,7 +167,7 @@ class SafetyFilter:
         mode, reason = self._supervisor.update(
             status=status,
             solve_time_s=solve_time_s,
-            max_slack=0.0,
+            max_slack=max_slack,
             residual=residual,
             plan_exhausted=self._next == self.config.horizon,
             certainty=1.0,
@@ -184,5 +198,5 @@ class SafetyFilter:
             total_time_s=monotonic() - start,
             min_certainty=1.0,
             predicted_states=states,
-            margins=self._margins,
+            margins=margins,
         )

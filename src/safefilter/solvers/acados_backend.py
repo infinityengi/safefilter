@@ -1,4 +1,4 @@
-"""Code-generated acados backend for the nominal standstill PSF."""
+"""Code-generated acados backend for the nominal box-constrained PSF."""
 
 from __future__ import annotations
 
@@ -9,7 +9,8 @@ import casadi as ca
 import numpy as np
 
 from safefilter.config import FilterConfig
-from safefilter.constraints import BoxConstraints, StandstillTerminalSet
+from safefilter.constraints import BoxConstraints, BoxTerminalSet, StandstillTerminalSet
+from safefilter.solvers.casadi_backend import _terminal_bounds
 from safefilter.types import DynamicsModel, FloatArray, ReasonCode, SolverBackend
 
 
@@ -24,7 +25,7 @@ class AcadosSolverBackend(SolverBackend):
         self,
         model: DynamicsModel,
         box: BoxConstraints,
-        terminal_set: StandstillTerminalSet,
+        terminal_set: BoxTerminalSet | StandstillTerminalSet,
         config: FilterConfig | None = None,
         *,
         build_dir: Path = Path("build/acados"),
@@ -33,12 +34,7 @@ class AcadosSolverBackend(SolverBackend):
 
         config = config if config is not None else FilterConfig()
         nx, nu, N = model.n_x, model.n_u, config.horizon
-        if nx != 2 or box.x_lower.shape != (nx,) or box.u_lower.shape != (nu,):
-            raise ValueError("box and standstill set must match the model dimensions")
-        terminal_lower = np.maximum(box.x_lower, [terminal_set.box.x_lower[0], 0.0])
-        terminal_upper = np.minimum(box.x_upper, [terminal_set.box.x_upper[0], 0.0])
-        if np.any(terminal_lower > terminal_upper):
-            raise ValueError("state box and standstill terminal set must intersect")
+        terminal_lower, terminal_upper = _terminal_bounds(model, box, terminal_set)
         x, u, p, xdot = model.casadi_dynamics()
         if p.numel():
             raise ValueError("model dynamics must be parameter-free")

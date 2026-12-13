@@ -7,6 +7,7 @@ uncertainty.
 
 from safefilter.config import FilterConfig
 from safefilter.filter import SafetyFilter
+from safefilter.logging import RunManifest, StepRecord, StepRecordRingBuffer
 from safefilter.types import FilterMode, FilterResult, ReasonCode
 
 __version__ = "0.0.1"
@@ -16,6 +17,9 @@ __all__ = [
     "FilterMode",
     "FilterResult",
     "ReasonCode",
+    "RunManifest",
     "SafetyFilter",
+    "StepRecord",
+    "StepRecordRingBuffer",
     "__version__",
 ]

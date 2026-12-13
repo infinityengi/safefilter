@@ -1,0 +1,17 @@
+defaults:
+  - env: spielberg
+  - filter@filters.B0_no_filter: none
+  - filter@filters.B2_nominal_psf: nominal_psf
+  - policy: pure_pursuit_overspeed
+  - experiment: smoke
+  - _self_
+  - override hydra/job_logging: stdout
+
+output_root: runs
+
+hydra:
+  run:
+    dir: .
+  job:
+    chdir: false
+  output_subdir: null

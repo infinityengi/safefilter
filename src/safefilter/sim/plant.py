@@ -1,6 +1,7 @@
 """Fixed-step, rear-driven single-track plant with Fiala brush tyres."""
 
 import math
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -8,18 +9,32 @@ from safefilter.models.kinematic_bicycle import _FRONT_AXLE_M, _REAR_AXLE_M, _rk
 from safefilter.types import FloatArray
 
 _DT_S = 0.002
-_MASS_KG = 1250.0
-_YAW_INERTIA_KGM2 = 1850.0
 _CG_HEIGHT_M = 0.50
-_WEIGHT_N = _MASS_KG * 9.81
-_MU = 0.95
 _WHEELBASE_M = _FRONT_AXLE_M + _REAR_AXLE_M
-_STATIC_REAR_LOAD_N = _WEIGHT_N * _FRONT_AXLE_M / _WHEELBASE_M
 _TRANSFER_RATIO = _CG_HEIGHT_M / _WHEELBASE_M
-_STATIC_REAR_GRIP_N = _MU * _STATIC_REAR_LOAD_N
-# Solve the rear traction cap using Fz,r = Fz,r(static) + Fx * h / L.
-_DRIVE_LIMIT_N = min(_MU * _WEIGHT_N, _STATIC_REAR_GRIP_N / (1 - _MU * _TRANSFER_RATIO))
-_BRAKE_LIMIT_N = _STATIC_REAR_GRIP_N / (1 + _MU * _TRANSFER_RATIO)
+
+
+@dataclass(frozen=True)
+class PlantParams:
+    """Episode-level Fiala vehicle parameters, with nominal plant defaults."""
+
+    mass_kg: float = 1250.0
+    yaw_inertia_kgm2: float = 1850.0
+    friction: float = 0.95
+    front_stiffness_n_per_rad: float = 65_000.0
+    rear_stiffness_n_per_rad: float = 72_000.0
+
+    def __post_init__(self) -> None:
+        """Require positive finite physical parameters."""
+        for value in (
+            self.mass_kg,
+            self.yaw_inertia_kgm2,
+            self.friction,
+            self.front_stiffness_n_per_rad,
+            self.rear_stiffness_n_per_rad,
+        ):
+            if not math.isfinite(value) or value <= 0.0:
+                raise ValueError("plant parameters must be finite and positive")
 
 
 def fiala_lateral_force(
@@ -46,28 +61,46 @@ class RacingPlant:
 
     dt_s = _DT_S
 
+    def __init__(self, params: PlantParams = PlantParams()) -> None:
+        """Set episode parameters and precompute the longitudinal traction limits."""
+        self._params = params
+        self._weight_n = params.mass_kg * 9.81
+        self._static_rear_load_n = self._weight_n * _FRONT_AXLE_M / _WHEELBASE_M
+        static_rear_grip_n = params.friction * self._static_rear_load_n
+        transfer_gain = params.friction * _TRANSFER_RATIO
+        # Solve the rear traction cap using Fz,r = Fz,r(static) + Fx * h / L.
+        self._drive_limit_n = params.friction * self._weight_n
+        if transfer_gain < 1:
+            self._drive_limit_n = min(self._drive_limit_n, static_rear_grip_n / (1 - transfer_gain))
+        self._brake_limit_n = static_rear_grip_n / (1 + transfer_gain)
+
     def derivative(self, state: FloatArray, command: FloatArray) -> FloatArray:
         """Return the continuous derivative ``(7,)`` given state ``(7,)`` and command ``(2,)``."""
         heading, vx, vy, yaw, steer = state[2:]
         force_request, steer_command = command
         steer_rate = min(0.6, max(-0.6, (steer_command - steer) / 0.05))
 
-        rear_long_n = min(_DRIVE_LIMIT_N, max(-_BRAKE_LIMIT_N, force_request))
-        rear_load_n = min(_WEIGHT_N, _STATIC_REAR_LOAD_N + rear_long_n * _TRANSFER_RATIO)
-        front_load_n = _WEIGHT_N - rear_load_n
+        params = self._params
+        rear_long_n = min(self._drive_limit_n, max(-self._brake_limit_n, force_request))
+        rear_load_n = min(self._weight_n, self._static_rear_load_n + rear_long_n * _TRANSFER_RATIO)
+        front_load_n = self._weight_n - rear_load_n
 
         slip_speed = math.hypot(vx, 0.01)
         front_slip = steer - math.atan((_FRONT_AXLE_M * yaw + vy) / slip_speed)
         rear_slip = math.atan((_REAR_AXLE_M * yaw - vy) / slip_speed)
-        front_lat_n = fiala_lateral_force(front_slip, 65_000.0, _MU * front_load_n, 0.0)
-        rear_lat_n = fiala_lateral_force(rear_slip, 72_000.0, _MU * rear_load_n, rear_long_n)
+        front_lat_n = fiala_lateral_force(
+            front_slip, params.front_stiffness_n_per_rad, params.friction * front_load_n, 0.0
+        )
+        rear_lat_n = fiala_lateral_force(
+            rear_slip, params.rear_stiffness_n_per_rad, params.friction * rear_load_n, rear_long_n
+        )
         cos_steer = math.cos(steer)
         front_projected_n = front_lat_n * cos_steer
-        ax = rear_long_n / _MASS_KG
-        ax_dynamic = ax - front_lat_n * math.sin(steer) / _MASS_KG + vy * yaw
-        ay_dynamic = (rear_lat_n + front_projected_n) / _MASS_KG - vx * yaw
+        ax = rear_long_n / params.mass_kg
+        ax_dynamic = ax - front_lat_n * math.sin(steer) / params.mass_kg + vy * yaw
+        ay_dynamic = (rear_lat_n + front_projected_n) / params.mass_kg - vx * yaw
         yaw_dynamic = (_FRONT_AXLE_M * front_projected_n - _REAR_AXLE_M * rear_lat_n) / (
-            _YAW_INERTIA_KGM2
+            params.yaw_inertia_kgm2
         )
 
         yaw_per_vx = math.tan(steer) / _WHEELBASE_M

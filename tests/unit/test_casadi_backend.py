@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from safefilter.config import FilterConfig
-from safefilter.constraints import BoxConstraints, StandstillTerminalSet
+from safefilter.constraints import BoxConstraints, BoxTerminalSet, StandstillTerminalSet
 from safefilter.models import DoubleIntegrator
 from safefilter.solvers import CasadiSolverBackend
 
@@ -18,6 +18,33 @@ def problem() -> tuple[CasadiSolverBackend, BoxConstraints, FilterConfig]:
     config = FilterConfig(horizon=10, n_fine=5, dt_fine=0.1, dt_coarse=0.15)
     solver = CasadiSolverBackend(DoubleIntegrator(), box, StandstillTerminalSet(box), config)
     return solver, box, config
+
+
+def test_terminal_box_intersects_state_bounds_at_last_node() -> None:
+    config = FilterConfig(horizon=1, n_fine=1, dt_fine=1.0)
+    box = BoxConstraints(np.array([-1.0, -1.0]), np.array([0.3, 1.0]), -np.ones(1), np.ones(1))
+    terminal = BoxTerminalSet(np.array([-1.0, 0.2]), np.array([1.0, 0.8]))
+    solver = CasadiSolverBackend(DoubleIntegrator(), box, terminal, config)
+    # From rest, x1 = [u/2, u]: the terminal rate sets the lower limit,
+    # while the path position bound still sets the upper limit at the last node.
+    for proposal, expected in [(-1.0, 0.2), (1.0, 0.6)]:
+        status, states, inputs = solver.solve(np.zeros(2), np.array([proposal]), np.zeros((2, 6)))
+        assert status == 0
+        assert inputs[0, 0] == pytest.approx(expected, abs=1e-8)
+        np.testing.assert_allclose(states[-1], [expected / 2, expected], atol=1e-8, rtol=0)
+
+
+@pytest.mark.parametrize(
+    ("lower", "upper", "message"),
+    [([0], [1], "dimension"), ([2, 0], [3, 1], "intersect")],
+)
+def test_incompatible_terminal_box_is_rejected(
+    lower: list[int], upper: list[int], message: str
+) -> None:
+    box = BoxConstraints(-np.ones(2), np.ones(2), -np.ones(1), np.ones(1))
+    terminal = BoxTerminalSet(np.array(lower), np.array(upper))
+    with pytest.raises(ValueError, match=message):
+        CasadiSolverBackend(DoubleIntegrator(), box, terminal)
 
 
 def test_safe_proposal_passes_through(

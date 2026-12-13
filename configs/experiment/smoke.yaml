@@ -1,0 +1,6 @@
+name: smoke
+master_seed: 42
+episodes: 2
+max_steps: 8
+variants: [B0_no_filter, B2_nominal_psf]
+allow_synthetic_track: true

@@ -20,9 +20,9 @@ controller) that violates without the filter.
 ```bash
 make test ARGS="tests/integration/test_pendulum_reproduction.py -m acados --runslow"
 ```
-- unfiltered policy **violates** (assert a violation count > 0 over the seeds)
-- filtered: **0 violations over 200 seeds**
-- pass-through when the policy is safe
+- [x] Unfiltered policy violates constraints in **117 of 200 rollouts** (seeds 0–199).
+- [x] Filtered policy has **0 violations over the same 200 seeds**.
+- [x] Pass-through when the policy is safe.
 
 ## Evidence gate
 n/a → `agent-done`.

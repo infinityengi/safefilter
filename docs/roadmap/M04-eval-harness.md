@@ -16,16 +16,22 @@ environment, `SafeGymWrapper`, Hydra configs, per-step logging to Parquet, run m
 - `benchmarks/run_mc.py` (Hydra entry point), `configs/{env,filter,policy,experiment}/*.yaml`
 - A scripted overspeed Pure Pursuit driver (`benchmarks/drivers.py`) so the harness works
   before RL exists
+- Racing nominal PSF: `src/safefilter/models/frenet_bicycle.py`,
+  `src/safefilter/constraints/corridor.py`, `src/safefilter/backup/centreline_brake.py`,
+  and `src/safefilter/solvers/casadi_racing_backend.py`
+- Racing PSF tests: `tests/unit/test_frenet_bicycle.py`, `tests/unit/test_corridor.py`,
+  `tests/unit/test_centreline_brake.py`, and `tests/integration/test_racing_psf_casadi.py`
 - tests: `tests/regression/test_determinism.py`, unit tests for logger + manifest
 
 ## Agent gate
-```bash
-make verify-host
-uv run --extra bench --extra rl python benchmarks/run_mc.py experiment=smoke   # ≤ 2 min
-uv run --extra bench --extra rl pytest tests/regression/test_determinism.py
-```
-- Run the same seeds twice → **byte-identical Parquet hashes** (guide M4)
-- manifest written next to every Parquet file
+- [x] `make verify-host` (146 passed, 9 skipped)
+- [x] `uv run --extra bench --extra rl python benchmarks/run_mc.py experiment=smoke`
+  (1.581 s and 1.584 s wall time; limit 2 min)
+- [x] `uv run --extra bench --extra rl pytest tests/regression/test_determinism.py`
+  (1 passed)
+- [x] Same seeds twice → **byte-identical Parquet hashes** for all 4 step files
+  (timing files excluded; guide M4)
+- [x] Manifest written next to every Parquet file (8/8, including timing files)
 
 ## Evidence gate
 n/a → `agent-done`.
