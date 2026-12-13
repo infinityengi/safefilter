@@ -1,0 +1,33 @@
+# Decision log
+
+One line per decision. Newest at the bottom. When a decision changes the design, update
+[`spec.md`](spec.md) in the same commit. "Source" says who decided: **user**, **plan**
+(build plan), **guide**, **report**, **draft** (P4 section of the portfolio drafts doc), or **agent** (the agent's call, open to review).
+
+| # | Decision | Why | Source |
+|---|---|---|---|
+| D1 | Licence MIT | portfolio, permissive | user |
+| D2 | One monorepo (library + `ros2_ws/` + benchmarks + docs) | one CI, one version, one README | user |
+| D3 | Doc precedence: build plan wins on design numbers, guide wins on milestone acceptance tests; disputed values live in spec §12 | the three docs disagree in places | user |
+| D4 | Two-tier gates per milestone: **agent gate** (fast, seeded, Docker; agent may set `agent-done`) and **evidence gate** (full compute; user sets `done`) | agents can iterate quickly without over-claiming results | user |
+| D5 | Milestones follow the guide's M0–M12, mapped onto build-plan Phases 1–6 (see `roadmap/STATUS.md`) | finer steps, each with an acceptance test | agent |
+| D6 | acados pinned to tag `v0.6.1`; `casadi>=3.6,<=3.8.1` (matches `acados_template` requirement) | reproducible build | agent (verified) |
+| D7 | Reference environment = Docker `ubuntu:24.04` + Python 3.12; host dev = uv + Python 3.11; CI covers 3.11 and 3.12 | host is Ubuntu 22.04/WSL2; acados only in Docker | agent |
+| D8 | ROS 2 only in Docker (`ros:jazzy-ros-base`), never on the host | host is 22.04, Jazzy targets 24.04 | agent |
+| D9 | Public API `SafetyFilter.filter(x_hat, u_plan, t_meas, P_est=None, context=None) -> FilterResult` | merges guide and report signatures; `context` carries track/obstacle data | agent |
+| D10 | `FilterMode` = NOMINAL/BACKUP_TAIL/TERMINAL/STOP (0–3), matching backup tiers 0–3 | plan §8 tiers | plan |
+| D11 | Extras: `learn` (torch), `rl` (gymnasium, SB3), `bench` (hydra, pandas, pyarrow), `viz`, `dev`, `docs`; core imports none of torch/gym/rclpy/SB3 (tested) | lean core, fast CI | guide + agent |
+| D12 | Track data (TUMFTM, LGPL-3.0) fetched at runtime with SHA256 into `data/` (gitignored), never vendored | licence hygiene | plan + guide |
+| D13 | Source PDFs/DOCX kept locally in `docs/research/source/` (gitignored); the guide is committed as markdown | no large binaries in history | agent |
+| D14 | First track Spielberg; held-out Hockenheim (+ Nürburgring); Catalunya for extra ensemble data | plan §6 | plan |
+| D15 | Docs site via Zensical (`mkdocs.yml`) | guide §3 | guide |
+| D16 | Instruction system: lean `AGENTS.md` + spec + milestone cards + 3 skills in `.claude/skills/` (read by Copilot CLI and Claude Code); custom agents/hooks deferred to ~M4 | short, maintainable instructions | user |
+| D17 | Milestone card states: `todo / in-progress / agent-done / awaiting-compute / done / blocked`; agents never set `done` | see D4 | user |
+| D18 | The P4 section of *Portfolio project drafts and deep-research prompts* adds scope, deliverables and framing only; it never overrides D3 numbers or gates | it is a shorter, earlier draft | user + agent |
+| D19 | One-page summary (spec §1.4) and presentation deliverables (spec §16: figures, animations, storyboard, report, slides, README, project page, Colab tutorial) follow build plan §12; the draft's extra figures are supplementary S1–S3 | one list, generated from logs | plan + draft |
+| D20 | Minimum demo (hero GIF + violations-vs-interventions plot) is produced at M7, not only at M12 | an early visible result for the README | draft |
+| D21 | Written-from-scratch cross-checks: CasADi vs acados (M1, 1e-4), model Jacobians vs finite differences (M2, 1e-5), own CBF-QP, own MC statistics (spec §11.5) | independent oracles catch silent bugs | draft + agent |
+| D22 | Out of v1.0: CommonRoad data, MuJoCo plant, PPO as main driver; do-mpc and safe-control-gym are references only, not dependencies | scope control | draft |
+| D23 | No Brev/cloud GPU for this project; W&B or MLflow optional and only mirrors the manifest | small training jobs; logs stay the source of truth | draft |
+| D24 | No Mermaid. Diagrams are hand-written SVG in `docs/assets/`; interactive visuals are HTML/JS or a small React component | renders identically on GitHub, the docs site, LaTeX and slides | user |
+| D25 | Independent project: no employer/internship code, data or names (EKF written from scratch) | portfolio must be publishable | draft |

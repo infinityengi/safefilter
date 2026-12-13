@@ -1,0 +1,42 @@
+site_name: safefilter
+site_description: Uncertainty-aware predictive safety filter (acados)
+docs_dir: docs
+site_dir: site
+strict: true
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - content.code.copy
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.superfences
+  - pymdownx.highlight
+
+nav:
+  - Home: index.md
+  - Getting started: GETTING_STARTED.md
+  - Design:
+      - Specification: design/spec.md
+      - Decisions: design/decisions.md
+  - Roadmap:
+      - Status: roadmap/STATUS.md
+      - M0 Toolchain: roadmap/M00-toolchain.md
+      - M1 Toy PSF: roadmap/M01-toy-psf.md
+      - M2 Vehicle and track: roadmap/M02-vehicle-and-track.md
+      - M3 Pendulum reproduction: roadmap/M03-pendulum-reproduction.md
+      - M4 Evaluation harness: roadmap/M04-eval-harness.md
+      - M5 RL driver: roadmap/M05-rl-driver.md
+      - M6 Ensemble: roadmap/M06-ensemble.md
+      - M7 Uncertainty tightening: roadmap/M07-uncertainty-tightening.md
+      - M8 Latency and estimator tightening: roadmap/M08-latency-estimator-tightening.md
+      - M9 Baselines: roadmap/M09-baselines.md
+      - M10 Packaging and docs: roadmap/M10-packaging-docs.md
+      - M11 ROS 2 node: roadmap/M11-ros2-node.md
+      - M12 Final experiments: roadmap/M12-final-experiments.md
+  - Research guide: research/guide.md

@@ -1,0 +1,41 @@
+# Roadmap status
+
+The **only** place milestone status lives. Agents: read this first, work on the first
+card whose prerequisites are at least `agent-done`, and update its row when you finish.
+
+**States:** `todo` → `in-progress` → `agent-done` (agent gate passed; no evidence gate) or
+`awaiting-compute` (agent gate passed; evidence gate still to run) → `done` (**user only**,
+after the evidence gate) · `blocked` (write why in Notes).
+
+| # | Card | Build-plan phase | Prereqs | Status | Notes |
+|---|---|---|---|---|---|
+| M0 | [Toolchain](M00-toolchain.md) | 1 | — | agent-done | acados v0.6.1 image + minimal example verified locally; CI not yet run on GitHub |
+| M1 | [Toy PSF](M01-toy-psf.md) | 2 | M0 | todo | |
+| M2 | [Vehicle model + track](M02-vehicle-and-track.md) | 1 | M0 | todo | can run in parallel with M1 |
+| M3 | [Pendulum reproduction](M03-pendulum-reproduction.md) | 2 | M1 | todo | |
+| M4 | [Evaluation harness](M04-eval-harness.md) | 1/4 | M1, M2 | todo | |
+| M5 | [RL driver](M05-rl-driver.md) | 4 | M2, M4 | todo | evidence gate needs workstation |
+| M6 | [Ensemble](M06-ensemble.md) | 3 | M2, M4 | todo | evidence gate needs workstation |
+| M7 | [Uncertainty tightening](M07-uncertainty-tightening.md) | 2/3 | M3, M5, M6 | todo | |
+| M8 | [Latency + estimator tightening](M08-latency-estimator-tightening.md) | 3 | M7 | todo | |
+| M9 | [Baselines](M09-baselines.md) | 2 | M4 | todo | can run in parallel with M5–M8 |
+| M10 | [Packaging + docs](M10-packaging-docs.md) | 6 | M1 | todo | can start early; finish after M8 |
+| M11 | [ROS 2 node](M11-ros2-node.md) | 5 | M1 | todo | needs `make docker-build-ros` |
+| M12 | [Final experiments + video](M12-final-experiments.md) | 4/6 | M8, M9, M10, M11 | todo | CLAIX for the full sweep |
+
+## Parallel lanes (for `/fleet` or several agent sessions)
+
+After M1 and M2 are `agent-done`, these lanes don't touch the same files:
+
+- **Lane A (core):** M3 → M7 → M8
+- **Lane B (learning):** M4 → M5, M6
+- **Lane C (baselines):** M9
+- **Lane D (ROS):** M11 (only `ros2_ws/` + `docker/`)
+- **Lane E (docs):** M10
+
+## Evidence log
+
+Write one line per evidence-gate run: date, card, command, machine, result, run directory.
+
+| Date | Card | Machine | Result | Run dir |
+|---|---|---|---|---|

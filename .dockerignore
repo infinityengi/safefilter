@@ -1,0 +1,17 @@
+.git
+.venv
+data
+runs
+outputs
+multirun
+wandb
+docs/research/source
+site
+**/__pycache__
+**/.mypy_cache
+**/.ruff_cache
+**/.pytest_cache
+**/c_generated_code
+ros2_ws/build
+ros2_ws/install
+ros2_ws/log

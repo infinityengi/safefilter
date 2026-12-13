@@ -1,0 +1,41 @@
+name: docker
+
+# Builds the reference image (Ubuntu 24.04 + acados v0.6.1) and runs the full gate,
+# including @pytest.mark.acados tests. This is the M0 evidence gate.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "docker/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "src/**"
+      - "tests/**"
+      - ".github/workflows/docker.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: dev
+          tags: safefilter:dev
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Full gate in container
+        run: make verify
+      - name: acados minimal example
+        run: make m0-check

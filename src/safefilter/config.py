@@ -1,0 +1,72 @@
+"""Filter configuration.
+
+Defaults follow the build plan (``docs/design/spec.md`` §Tunable defaults). They are
+starting points to tune, not validated values.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+import numpy as np
+
+from safefilter.types import FloatArray
+
+SolverMode = Literal["SQP_RTI", "SQP"]
+CombinationMode = Literal["quadrature", "minkowski"]
+
+
+@dataclass(frozen=True)
+class FilterConfig:
+    """Configuration of :class:`safefilter.SafetyFilter`.
+
+    The horizon has ``n_fine`` steps of ``dt_fine`` followed by
+    ``horizon - n_fine`` steps of ``dt_coarse`` (non-uniform shooting grid).
+    Set ``n_fine == horizon`` for a uniform grid.
+    """
+
+    horizon: int = 30
+    n_fine: int = 15
+    dt_fine: float = 0.02
+    dt_coarse: float = 0.06
+    solver_mode: SolverMode = "SQP_RTI"
+    deadline_s: float = 0.008
+    use_ensemble_tightening: bool = True
+    use_latency_tightening: bool = True
+    use_estimation_tightening: bool = True
+    use_certainty_constraint: bool = True
+    certainty_threshold: float = 0.35
+    confidence_level: float = 0.95
+    combination_mode: CombinationMode = "quadrature"
+    passthrough_tol: float = 1e-6
+    recover_after_k_solves: int = 3
+
+    def __post_init__(self) -> None:
+        """Validate ranges; raise ``ValueError`` on inconsistent settings."""
+        if self.horizon < 1:
+            raise ValueError(f"horizon must be >= 1, got {self.horizon}")
+        if not 0 <= self.n_fine <= self.horizon:
+            raise ValueError(f"n_fine must be in [0, horizon], got {self.n_fine}")
+        if self.dt_fine <= 0 or self.dt_coarse <= 0:
+            raise ValueError("dt_fine and dt_coarse must be > 0")
+        if self.deadline_s <= 0:
+            raise ValueError("deadline_s must be > 0")
+        if not 0.0 <= self.certainty_threshold <= 1.0:
+            raise ValueError("certainty_threshold must be in [0, 1]")
+        if not 0.0 < self.confidence_level < 1.0:
+            raise ValueError("confidence_level must be in (0, 1)")
+        if self.recover_after_k_solves < 1:
+            raise ValueError("recover_after_k_solves must be >= 1")
+
+    @property
+    def time_steps(self) -> FloatArray:
+        """Shooting interval lengths, shape ``(horizon,)``."""
+        steps = np.full(self.horizon, self.dt_coarse, dtype=np.float64)
+        steps[: self.n_fine] = self.dt_fine
+        return steps
+
+    @property
+    def horizon_s(self) -> float:
+        """Total prediction horizon in seconds."""
+        return float(self.time_steps.sum())

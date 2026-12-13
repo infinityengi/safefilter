@@ -1,0 +1,52 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.hypothesis/
+.coverage
+htmlcov/
+
+# acados code generation
+c_generated_code/
+acados_ocp*.json
+acados_sim*.json
+*.so
+
+# Project data and outputs (never commit; regenerated or fetched)
+data/
+runs/
+outputs/
+multirun/
+wandb/
+*.parquet
+*.mcap
+*.rrd
+checkpoints/
+
+# Source research documents (large, kept locally only)
+docs/research/source/
+site/
+
+# ROS 2 workspace build products
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+*:Zone.Identifier
+
+# This repo commits its agent instructions (overrides a global ignore of AGENTS.md).
+!AGENTS.md
+!**/AGENTS.md
+!CLAUDE.md
