@@ -2,7 +2,12 @@
 
 Planned modules
 ---------------
-- box.py, halfspace.py: generic constraints with gradients for tightening (M1)
+- halfspace.py: generic constraints with gradients for tightening
 - track.py: Frenet corridor |n| <= w(s) - margin (M2)
-- terminal.py: standstill / cornering-corridor terminal sets + sampled invariance check (M1, M3)
+- terminal.py: cornering-corridor terminal sets (M3)
 """
+
+from safefilter.constraints.box import BoxConstraints
+from safefilter.constraints.terminal import StandstillTerminalSet
+
+__all__ = ["BoxConstraints", "StandstillTerminalSet"]

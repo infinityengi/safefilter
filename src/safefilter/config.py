@@ -23,7 +23,8 @@ class FilterConfig:
 
     The horizon has ``n_fine`` steps of ``dt_fine`` followed by
     ``horizon - n_fine`` steps of ``dt_coarse`` (non-uniform shooting grid).
-    Set ``n_fine == horizon`` for a uniform grid.
+    Set ``n_fine == horizon`` for a uniform grid. With ``max_estimate_age_s=None``,
+    measurements expire after one control interval (the first shooting step).
     """
 
     horizon: int = 30
@@ -41,6 +42,7 @@ class FilterConfig:
     combination_mode: CombinationMode = "quadrature"
     passthrough_tol: float = 1e-6
     recover_after_k_solves: int = 3
+    max_estimate_age_s: float | None = None
 
     def __post_init__(self) -> None:
         """Validate ranges; raise ``ValueError`` on inconsistent settings."""
@@ -58,6 +60,10 @@ class FilterConfig:
             raise ValueError("confidence_level must be in (0, 1)")
         if self.recover_after_k_solves < 1:
             raise ValueError("recover_after_k_solves must be >= 1")
+        if self.max_estimate_age_s is not None and not (
+            np.isfinite(self.max_estimate_age_s) and self.max_estimate_age_s > 0
+        ):
+            raise ValueError("max_estimate_age_s must be finite and positive")
 
     @property
     def time_steps(self) -> FloatArray:

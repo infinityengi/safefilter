@@ -429,7 +429,7 @@ Defaults follow the build plan. Alternatives are worth a sweep or a fallback.
   (`@pytest.mark.acados`), `tests/regression` (frozen-seed golden metrics, `@pytest.mark.slow`).
 - **Platforms:** Docker image (Ubuntu 24.04, Python 3.12) is the reference; host venv
   (Python 3.11 via uv) for fast iteration without acados; CI on 3.11 and 3.12.
-- **Compute routing** (details: `GETTING_STARTED.md` §7; the workload is CPU-bound):
+- **Compute routing** (details: `GETTING_STARTED.md` §8; the workload is CPU-bound):
   laptop (8 GB GPU, 32 GB RAM, 20 threads) for development, tests and agent gates;
   workstation (48 GB GPU, 128 GB RAM) for SAC and ensemble training, medium Monte Carlo
   and Gazebo; RWTH CLAIX (Apptainer from the Docker image, Slurm arrays, CPU only) for

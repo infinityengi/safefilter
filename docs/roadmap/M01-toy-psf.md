@@ -44,9 +44,9 @@ input box) on 200 seeded random states and proposals.
 n/a (the agent gate is the full test). Status ends as `agent-done`.
 
 ## Done when
-- [ ] Gate commands pass; no `NotImplementedError` left in `filter.py`
-- [ ] `FilterResult.solve_time_s` populated from acados `time_tot`
-- [ ] Supervisor transitions covered by unit tests (all four modes)
+- [x] Gate commands pass; no `NotImplementedError` left in `filter.py`
+- [x] `FilterResult.solve_time_s` populated from acados `time_tot`
+- [x] Supervisor transitions covered by unit tests (all four modes)
 
 ## Out of scope
 Tightening (M7–M8), vehicle models (M2), learning.

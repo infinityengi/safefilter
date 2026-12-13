@@ -49,4 +49,5 @@ ros2_ws/log/
 # This repo commits its agent instructions (overrides a global ignore of AGENTS.md).
 !AGENTS.md
 !**/AGENTS.md
-!CLAUDE.md
+HANDOFF.md
+.agentkit/state/

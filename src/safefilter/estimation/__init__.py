@@ -2,6 +2,9 @@
 
 Planned modules
 ---------------
-- ekf.py: 6-state racing EKF (M2/M8)
 - delay.py: FIFO input buffer, forward prediction to t_meas + tau, latency quantile tracker (M8)
 """
+
+from safefilter.estimation.ekf import RacingEKF
+
+__all__ = ["RacingEKF"]

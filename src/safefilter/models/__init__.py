@@ -2,8 +2,21 @@
 
 Planned modules
 ---------------
-- double_integrator.py, pendulum.py: toy systems (M1, M3)
-- single_track.py: kinematic + dynamic bicycle, linear/Pacejka tyres, low-speed blend (M2)
-- track.py: TUMFTM CSV loader, C2 spline, Frenet projection (M2)
+- pendulum.py: toy system (M3)
 - diff_drive.py: 5-state differential-drive velocity-lag model (M11)
 """
+
+from safefilter.models.double_integrator import DoubleIntegrator
+from safefilter.models.dynamic_bicycle import DynamicBicycle
+from safefilter.models.kinematic_bicycle import KinematicBicycle
+from safefilter.models.track import Track
+from safefilter.models.tyres import LinearTyre, PacejkaTyre
+
+__all__ = [
+    "DoubleIntegrator",
+    "DynamicBicycle",
+    "KinematicBicycle",
+    "LinearTyre",
+    "PacejkaTyre",
+    "Track",
+]

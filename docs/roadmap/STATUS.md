@@ -10,8 +10,8 @@ after the evidence gate) · `blocked` (write why in Notes).
 | # | Card | Build-plan phase | Prereqs | Status | Notes |
 |---|---|---|---|---|---|
 | M0 | [Toolchain](M00-toolchain.md) | 1 | — | agent-done | acados v0.6.1 image + minimal example verified locally; CI not yet run on GitHub |
-| M1 | [Toy PSF](M01-toy-psf.md) | 2 | M0 | todo | |
-| M2 | [Vehicle model + track](M02-vehicle-and-track.md) | 1 | M0 | todo | can run in parallel with M1 |
+| M1 | [Toy PSF](M01-toy-psf.md) | 2 | M0 | agent-done | make verify-host: 102 passed, 4 skipped (acados, host); Docker: toy PSF 500 feasible starts x 200 steps passed, CasADi-vs-acados agreement passed |
+| M2 | [Vehicle model + track](M02-vehicle-and-track.md) | 1 | M0 | agent-done | Track fetch verified 4 files; 31 targeted tests passed; ruff and mypy clean |
 | M3 | [Pendulum reproduction](M03-pendulum-reproduction.md) | 2 | M1 | todo | |
 | M4 | [Evaluation harness](M04-eval-harness.md) | 1/4 | M1, M2 | todo | |
 | M5 | [RL driver](M05-rl-driver.md) | 4 | M2, M4 | todo | evidence gate needs workstation |
