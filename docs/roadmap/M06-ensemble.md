@@ -20,12 +20,16 @@ uv run --extra learn --extra bench python benchmarks/collect_data.py n_transitio
 uv run --extra learn --extra bench python benchmarks/train_ensemble.py epochs=5
 uv run --extra learn pytest -m learn tests/unit
 ```
-- NumPy inference matches torch within 1e-5
-- calibration on synthetic data hits 95 % ± 1.5 %
-- batched inference over the horizon **< 1.2 ms** (1 thread, report the measured number)
+- [x] Collected 20,000 transitions and completed 5 training epochs; all 4 learning tests passed.
+- [x] NumPy inference matches torch within 1e-5: maximum absolute error 8.673617379884035e-18
+  across 5 members and 31 nodes.
+- [x] Synthetic marginal coverage hits 95 % ± 1.5 %: 94.975 %, 95.075 %, and 94.865 %.
+- [x] Batched inference over the horizon **< 1.2 ms**: 0.342644 ms median with 1 thread.
+- [x] `make verify` passed: 222 passed, 36 skipped.
 
 ## Evidence gate (workstation)
-Full data (60k–90k train + 15k–22.5k calibration, split by episode), 80 epochs:
+Pending: full data (60k–90k train + 15k–22.5k calibration, split by episode), 80 epochs,
+and `benchmarks/eval_ensemble.py`:
 - held-out 95 % coverage within **93.5–96.5 %** (per dimension, Bonferroni)
 - coverage table + reliability plot + **OOD AUROC** (Hockenheim, Nürburgring, μ = 0.5)
 - certainty drops **> 40 %** on the wet patch

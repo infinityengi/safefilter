@@ -1,0 +1,15 @@
+safefilter_node:
+  ros__parameters:
+    enable_stamped_cmd_vel: false
+    rate_hz: 50.0
+    obstacle_count: 8
+    occupied_threshold: 100
+    tau_v_s: 0.20
+    tau_omega_s: 0.35
+
+delay_injector:
+  ros__parameters:
+    enable_stamped_cmd_vel: false
+    min_delay_s: 0.04
+    max_delay_s: 0.08
+    seed: 0

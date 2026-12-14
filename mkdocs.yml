@@ -3,6 +3,8 @@ site_description: Uncertainty-aware predictive safety filter (acados)
 docs_dir: docs
 site_dir: site
 strict: true
+exclude_docs: |
+  /research/source/
 
 theme:
   name: material
@@ -18,9 +20,23 @@ markdown_extensions:
   - pymdownx.superfences
   - pymdownx.highlight
 
+plugins:
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+          options:
+            docstring_style: numpy
+            show_root_heading: true
+            show_source: false
+
 nav:
   - Home: index.md
   - Getting started: GETTING_STARTED.md
+  - API reference:
+      - Core API: api/core.md
+      - Filter components: api/components.md
+      - Training and simulation: api/integrations.md
   - Design:
       - Specification: design/spec.md
       - Decisions: design/decisions.md

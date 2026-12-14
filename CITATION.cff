@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: safefilter
+authors:
+  - family-names: Sahu
+    given-names: Om Prakash
+repository-code: "https://github.com/infinityengi/safefilter"
+version: 0.0.1

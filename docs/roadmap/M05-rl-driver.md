@@ -15,8 +15,12 @@ without the filter. It is the adversary for every later experiment.
 uv run --extra rl --extra bench python benchmarks/train_sac.py total_timesteps=20000 seed=0   # smoke, CPU
 uv run --extra rl --extra bench pytest -m rl
 ```
-- training runs end to end, saves a checkpoint and a manifest; evaluation script loads it
-- reward is finite and progress increases over the smoke run
+- [x] CPU training completed 20,000 timesteps (seed 0); the manifest and checkpoint hash were
+  verified, and the evaluation script loaded the checkpoint.
+- [x] Training and evaluation returns were finite; mean progress rose from 53.123756179448264
+  to 81.40313699946944 m/episode (first and last 8 episodes).
+- [x] RL tests: 12 passed, 1 slow test skipped. Unfiltered SAC harness smoke: 0/2 episodes
+  violated track limits (0%); this is not the workstation evidence run.
 
 ## Evidence gate (workstation)
 ```bash

@@ -7,5 +7,6 @@ and state-estimator covariance.
 > **Status: pre-alpha.** See the [roadmap](roadmap/STATUS.md).
 
 - New here? [Getting started](GETTING_STARTED.md)
+- Python interface: [API reference](api/core.md)
 - Design: [specification](design/spec.md) · [decisions](design/decisions.md)
 - Background: [research guide](research/guide.md)

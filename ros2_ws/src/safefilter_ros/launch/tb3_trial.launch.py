@@ -1,0 +1,144 @@
+from launch import LaunchContext, LaunchDescription
+from launch.actions import (
+    DeclareLaunchArgument,
+    EmitEvent,
+    ExecuteProcess,
+    GroupAction,
+    IncludeLaunchDescription,
+    OpaqueFunction,
+    RegisterEventHandler,
+)
+from launch.event_handlers import OnProcessExit
+from launch.events import Shutdown
+from launch.events.process import ProcessExited
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import FindExecutable, LaunchConfiguration, PathJoinSubstitution
+from launch_ros.actions import SetParameter, SetRemap
+from launch_ros.substitutions import FindPackageShare
+
+_MODES = ("unfiltered", "filtered", "unfiltered-delay", "filtered-delay")
+_SPAWN = ("-2.0", "-0.5")
+
+
+def _include(package: str, launch_file: str, **args: str) -> IncludeLaunchDescription:
+    source = PathJoinSubstitution([FindPackageShare(package), "launch", launch_file])
+    return IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(source), launch_arguments=args.items()
+    )
+
+
+def _finish(event: ProcessExited, context: LaunchContext) -> list[EmitEvent]:
+    if context.is_shutdown:
+        return []
+    if event.returncode:
+        raise RuntimeError(f"Trial runner exited with status {event.returncode}; see its manifest.")
+    return [EmitEvent(event=Shutdown(reason="Trial and MCAP recording finished."))]
+
+
+def _trial(context: LaunchContext) -> list[GroupAction | RegisterEventHandler | ExecuteProcess]:
+    mode = LaunchConfiguration("mode").perform(context)
+    filtered = mode in ("filtered", "filtered-delay")
+    delayed = mode.endswith("-delay")
+    command_topics = ["/cmd_vel_nav", "/cmd_vel_smoothed", "/cmd_vel"]
+    nav2_overrides = [SetParameter(name="enable_stamped_cmd_vel", value=False)]
+    if filtered or delayed:
+        # Scope the output remap to the smoother; the monitor has the same input name.
+        nav2_overrides.append(
+            SetRemap(src="velocity_smoother:cmd_vel_smoothed", dst="/cmd_vel_presafe")
+        )
+        command_topics.append("/cmd_vel_presafe")
+    if filtered and delayed:
+        command_topics.append("/cmd_vel_presafe_delayed")
+
+    simulation = _include(
+        "nav2_bringup",
+        "tb3_simulation_launch.py",
+        headless=LaunchConfiguration("headless").perform(context),
+        use_rviz="False",
+        use_sim_time="True",
+        use_composition="False",
+        x_pose=_SPAWN[0],
+        y_pose=_SPAWN[1],
+    )
+    chain = _include(
+        "safefilter_ros",
+        "safefilter.launch.py",
+        enable_filter=str(filtered),
+        inject_delay=str(delayed),
+        delay_seed=LaunchConfiguration("seed").perform(context),
+        enable_stamped_cmd_vel="false",  # The stock Gazebo bridge accepts Twist.
+        use_sim_time="true",
+        odom_topic="/odom",
+    )
+    odom = "/odom"
+    action = "/navigate_to_pose"
+    localization = "/amcl_pose"
+    runner = ExecuteProcess(
+        cmd=[
+            FindExecutable(name="python3"),
+            "-m",
+            "safefilter_ros.trial_runner",
+            "--mode",
+            mode,
+            "--seed",
+            LaunchConfiguration("seed"),
+            "--runs-dir",
+            LaunchConfiguration("runs_dir"),
+            "--spawn",
+            *_SPAWN,
+            "--goal",
+            LaunchConfiguration("goal_x"),
+            LaunchConfiguration("goal_y"),
+            "--timeout",
+            LaunchConfiguration("trial_timeout"),
+            "--action",
+            action,
+            "--navigator-state",
+            "/bt_navigator/get_state",
+            "--initial-pose",
+            "/initialpose",
+            "--localization",
+            localization,
+            "--ready-topics",
+            "/clock",
+            odom,
+            *command_topics,
+            "--record-topics",
+            "/clock",
+            odom,
+            "/initialpose",
+            localization,
+            "/tf",
+            "/tf_static",
+            "/scan",
+            "/local_costmap/costmap",
+            f"{action}/_action/status",
+            f"{action}/_action/feedback",
+            *command_topics,
+            *(["/intervention", "/safefilter/tube"] if filtered else []),
+        ],
+        output="screen",
+        sigterm_timeout="20",
+    )
+    return [
+        GroupAction([*nav2_overrides, simulation]),
+        GroupAction([chain]),
+        RegisterEventHandler(OnProcessExit(target_action=runner, on_exit=_finish)),
+        runner,
+    ]
+
+
+def generate_launch_description() -> LaunchDescription:
+    """Run one headless-by-default TB3 navigation trial and record its evidence."""
+    return LaunchDescription(
+        [
+            DeclareLaunchArgument("mode", default_value="filtered", choices=list(_MODES)),
+            DeclareLaunchArgument("headless", default_value="True", choices=["True", "False"]),
+            DeclareLaunchArgument("seed", default_value="0"),
+            DeclareLaunchArgument("goal_x", default_value="1.0"),
+            DeclareLaunchArgument("goal_y", default_value="-0.5"),
+            DeclareLaunchArgument("runs_dir", default_value="runs"),
+            DeclareLaunchArgument("trial_timeout", default_value="120.0"),
+            OpaqueFunction(function=_trial),
+        ]
+    )

@@ -4,14 +4,14 @@ import casadi as ca
 import numpy as np
 
 from safefilter.config import FilterConfig
-from safefilter.constraints import LowSpeedTerminalSet, TrackCorridor
+from safefilter.constraints import LowSpeedTerminalSet, SteadyCorneringTerminalSet, TrackCorridor
 from safefilter.models import FrenetBicycle
 from safefilter.models.kinematic_bicycle import _rk4
 from safefilter.types import FloatArray, SolverBackend
 
 
 class CasadiRacingBackend(SolverBackend):
-    """Multiple shooting with fixed input bounds and a hard low-speed terminal set.
+    """Multiple shooting with fixed input bounds and a hard racing terminal set.
 
     ``params[i] = [curvature, right_half_width, left_half_width]`` in 1/m and m;
     ``margins[i]`` backs off the right and left corridor faces in m. Both arrays
@@ -26,7 +26,7 @@ class CasadiRacingBackend(SolverBackend):
         self,
         model: FrenetBicycle,
         corridor: TrackCorridor,
-        terminal_set: LowSpeedTerminalSet,
+        terminal_set: LowSpeedTerminalSet | SteadyCorneringTerminalSet,
         u_lower: FloatArray,
         u_upper: FloatArray,
         config: FilterConfig | None = None,
@@ -69,7 +69,18 @@ class CasadiRacingBackend(SolverBackend):
         faces = ca.Function("corridor", [cx, widths], [h]).map(N + 1)(X, track[1:, :])
         # A negative metric still evaluates algebraically, but is outside the model's chart.
         chart = ca.vertcat(ca.vec(stage_metrics), 1 - X[1, -1] * track[0, -1])
-        g = ca.vertcat(ca.vec(X[:, 1:] - predicted), chart, ca.vec(faces - slack))
+        self._corner = (
+            terminal_set if isinstance(terminal_set, SteadyCorneringTerminalSet) else None
+        )
+        if isinstance(terminal_set, SteadyCorneringTerminalSet):
+            envelope = terminal_set.envelope
+            terminal_set.validate_input_bounds(u_lower, u_upper)
+            corner = terminal_set.residual(X[:, -1], track[0, -1])
+        else:
+            envelope = terminal_set
+            corner = ca.MX.zeros(0, 1)
+        # Keep the slack residuals last for extraction after a relaxed solve.
+        g = ca.vertcat(ca.vec(X[:, 1:] - predicted), chart, corner, ca.vec(faces - slack))
         cost = ca.sumsqr(V[:, 0] - proposal) + 1e-3 * ca.sumsqr(V[:, 1:] - V[:, :-1])
         cost += 1e-9 * ca.sumsqr(X) + 1e4 * ca.sum1(ca.vec(slack)) + ca.sumsqr(slack)
         z = ca.vertcat(ca.vec(X), ca.vec(V), ca.vec(slack))
@@ -116,14 +127,14 @@ class CasadiRacingBackend(SolverBackend):
         self._ub[self._u].reshape(N, nu)[:] = self._hi
         self._lb[self._s] = 0.0
         self._lb[self._x].reshape(N + 1, nx)[-1, 1:4] = (
-            -terminal_set.n_max_m,
-            -terminal_set.heading_max_rad,
+            -envelope.n_max_m,
+            -envelope.heading_max_rad,
             0.0,
         )
         self._ub[self._x].reshape(N + 1, nx)[-1, 1:4] = (
-            terminal_set.n_max_m,
-            terminal_set.heading_max_rad,
-            terminal_set.v_t_mps,
+            envelope.n_max_m,
+            envelope.heading_max_rad,
+            envelope.v_t_mps,
         )
         self._buffer, self._run = solver.buffer()
         for name, array in (
@@ -171,6 +182,8 @@ class CasadiRacingBackend(SolverBackend):
             raise ValueError("corridor widths and margins must be nonnegative")
         if 1 - x0[1] * params[0, 0] <= 0:
             return self._failure(9)
+        if self._corner is not None and abs(params[-1, 0]) > self._corner.envelope.kappa_max:
+            return self._failure(9)
         self._track[:, 0] = params[:, 0]
         np.subtract(params[:, 1:], margins, out=self._track[:, 1:])
         self._p[:2] = u_plan / self._scale
@@ -182,7 +195,12 @@ class CasadiRacingBackend(SolverBackend):
             guess_u[:-1], guess_u[-1] = self._scaled[1:], self._scaled[-1]
         else:
             guess_x[:] = x0
-            guess_u.fill(0.0)
+            if self._corner is None:
+                guess_u.fill(0.0)
+            else:
+                # Initialize on the proposed steering branch of the nonlinear tyre law.
+                np.clip(self._p[:2], self._lo, self._hi, out=guess_u[0])
+                guess_u[1:] = guess_u[0]
         guess_x[0] = x0
         self._guess[self._s] = 0.0
 
@@ -190,8 +208,13 @@ class CasadiRacingBackend(SolverBackend):
         # restoration solve on a first step already known to cross a corridor face.
         hard_possible = self._inside(x0[1], 0)
         if hard_possible and (self._lo <= self._p[:2]).all() and (self._p[:2] <= self._hi).all():
-            next_n = float(self._first_step(x0, u_plan, params[0, 0], self._dt)[0][1])
-            if self._inside(next_n, 1):
+            successor = self._first_step(x0, u_plan, params[0, 0], self._dt)[0]
+            terminal_possible = (
+                self._corner is None
+                or len(self._inputs) > 1
+                or float(self._corner.residual(successor, params[-1, 0])) <= 0
+            )
+            if terminal_possible and self._inside(float(successor[1]), 1):
                 self._lb[self._u0] = self._ub[self._u0] = self._p[:2]
                 self._ub[self._s] = 0.0
                 if self._optimize() == 0:

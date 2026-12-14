@@ -3,9 +3,9 @@ name: docs
 on:
   push:
     branches: [main]
-    paths: ["docs/**", "mkdocs.yml", "src/**", ".github/workflows/docs.yml"]
+    paths: ["docs/**", "mkdocs.yml", "src/**", "pyproject.toml", "uv.lock", ".github/workflows/docs.yml"]
   pull_request:
-    paths: ["docs/**", "mkdocs.yml"]
+    paths: ["docs/**", "mkdocs.yml", "src/**", "pyproject.toml", "uv.lock", ".github/workflows/docs.yml"]
   workflow_dispatch:
 
 permissions:
@@ -21,7 +21,7 @@ jobs:
           python-version: "3.12"
           enable-cache: true
       - run: uv sync --locked --extra docs
-      - run: uv run zensical build --clean
+      - run: uv run --extra docs zensical build
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site

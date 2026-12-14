@@ -1,0 +1,28 @@
+services:
+  tb3-trial:
+    image: safefilter:jazzy-sim
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: ros-sim
+      args:
+        BASE: ros:jazzy-ros-base
+    init: true
+    network_mode: none
+    stop_signal: SIGINT
+    stop_grace_period: 30s
+    environment:
+      ROS_AUTOMATIC_DISCOVERY_RANGE: LOCALHOST
+      # For canonical evidence, supply SAFEFILTER_GIT_SHA="$(git rev-parse HEAD)".
+      SAFEFILTER_GIT_SHA: "${SAFEFILTER_GIT_SHA:-}"
+    volumes:
+      - ../runs:/runs
+    command:
+      - bash
+      - -c
+      - |
+        source /ws/safefilter/ros2_ws/install/setup.bash &&
+        exec ros2 launch safefilter_ros tb3_trial.launch.py \
+          mode:="${TRIAL_MODE:-filtered}" seed:="${TRIAL_SEED:-0}" \
+          goal_x:="${TRIAL_GOAL_X:-1.0}" goal_y:="${TRIAL_GOAL_Y:--0.5}" \
+          runs_dir:=/runs

@@ -1,5 +1,6 @@
-# Offline racing reference backend; the acados racing backend is not available here.
+# Offline racing reference backend; select acados_racing in the acados image.
 backend: casadi
+terminal_kind: steady_cornering  # low_speed reproduces D30's original M4 box.
 deadline_s: 120.0
 max_estimate_age_s: 120.0
 u_lower: [-3500.0, -0.45]

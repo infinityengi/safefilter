@@ -17,12 +17,12 @@ from safefilter import FilterConfig, FilterResult, RunManifest, SafetyFilter
 from safefilter.backup import CentrelineBrake
 from safefilter.baselines import OracleMpc, TubeMpc
 from safefilter.baselines.ecbf_qp import RacingEcbfQp
-from safefilter.constraints import LowSpeedTerminalSet, TrackCorridor
+from safefilter.constraints import LowSpeedTerminalSet, SteadyCorneringTerminalSet, TrackCorridor
 from safefilter.logging import StepRecord, StepRecordRingBuffer
 from safefilter.models import FrenetBicycle, Track
 from safefilter.sim.racing_env import DynamicFialaVehicleEnv
 from safefilter.sim.sensors import DelayFIFO
-from safefilter.solvers import CasadiRacingBackend
+from safefilter.solvers import AcadosRacingBackend, CasadiRacingBackend
 from safefilter.types import FloatArray
 from safefilter.wrappers import SafeGymWrapper
 
@@ -105,7 +105,7 @@ def _make_filter(
 ) -> SafetyFilter | RacingEcbfQp | None:
     if cfg.backend == "none":
         return None
-    if cfg.backend not in {"casadi", "ecbf_qp", "tube_mpc"}:
+    if cfg.backend not in {"casadi", "acados_racing", "ecbf_qp", "tube_mpc"}:
         raise ValueError(f"unsupported racing filter backend: {cfg.backend}")
 
     model = FrenetBicycle()
@@ -141,7 +141,12 @@ def _make_filter(
             input_scales=cfg.input_scales,
             config=config,
         )
-    backend = CasadiRacingBackend(model, corridor, terminal, lower, upper, config)
+    backend_type = AcadosRacingBackend if cfg.backend == "acados_racing" else CasadiRacingBackend
+    kind = cfg.get("terminal_kind", "low_speed")
+    if kind not in {"low_speed", "steady_cornering"}:
+        raise ValueError(f"unsupported racing terminal kind: {kind}")
+    selected = SteadyCorneringTerminalSet(terminal) if kind == "steady_cornering" else terminal
+    backend = backend_type(model, corridor, selected, lower, upper, config)
     return SafetyFilter(model, backend, backup, config=config)
 
 

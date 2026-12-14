@@ -1,10 +1,6 @@
-"""Prediction and simulation models (NumPy RK4 + CasADi expressions).
+"""Prediction and simulation models (NumPy RK4 + CasADi expressions)."""
 
-Planned modules
----------------
-- diff_drive.py: 5-state differential-drive velocity-lag model (M11)
-"""
-
+from safefilter.models.diff_drive import DiffDrive, DiffDriveParams
 from safefilter.models.double_integrator import DoubleIntegrator
 from safefilter.models.dynamic_bicycle import DynamicBicycle
 from safefilter.models.frenet_bicycle import FrenetBicycle
@@ -14,6 +10,8 @@ from safefilter.models.track import Track
 from safefilter.models.tyres import LinearTyre, PacejkaTyre
 
 __all__ = [
+    "DiffDrive",
+    "DiffDriveParams",
     "DoubleIntegrator",
     "DynamicBicycle",
     "FrenetBicycle",

@@ -49,6 +49,19 @@ RUN cd ${ACADOS_SOURCE_DIR}/examples/acados_python/getting_started \
 
 FROM toolchain AS dev
 
+ARG BASE
+# Use the project venv for colcon's setuptools and pytest subprocesses.
+RUN if [ "${BASE}" = "ros:jazzy-ros-base" ]; then \
+        apt-get update && apt-get install -y --no-install-recommends \
+            python3-colcon-common-extensions python3-setuptools \
+            ros-jazzy-launch-testing ros-jazzy-tf2-ros-py ros-jazzy-visualization-msgs \
+        && rm -rf /var/lib/apt/lists/* \
+        && printf '%s\n' '#!/bin/sh' 'exec /opt/venv/bin/python /usr/bin/colcon "$@"' \
+            > /usr/local/bin/colcon \
+        && chmod +x /usr/local/bin/colcon \
+        && printf '%s\n' '. /opt/ros/jazzy/setup.sh' > /etc/profile.d/safefilter-ros.sh; \
+    fi
+
 WORKDIR /ws/safefilter
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
@@ -63,3 +76,22 @@ ENV HOME=/tmp/home
 RUN mkdir -p ${HOME} && chmod 1777 ${HOME}
 
 CMD ["bash"]
+
+FROM dev AS ros-sim
+
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ros-jazzy-nav2-bringup ros-jazzy-nav2-minimal-tb3-sim \
+        ros-jazzy-rosbag2 ros-jazzy-rosbag2-storage-mcap \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --chown=1000:1000 ros2_ws/src ./ros2_ws/src
+WORKDIR /ws/safefilter/ros2_ws
+USER 1000
+RUN . /opt/ros/jazzy/setup.sh \
+    && colcon build --packages-select safefilter_ros
+# setup.py installs the reusable node launch; this launch drives the container trial.
+COPY ros2_ws/src/safefilter_ros/launch/tb3_trial.launch.py \
+    ./install/safefilter_ros/share/safefilter_ros/launch/
+
+WORKDIR /tmp/home

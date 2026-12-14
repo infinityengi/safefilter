@@ -18,9 +18,15 @@ make docker-build-ros
 docker run --rm -v "$PWD":/ws/safefilter safefilter:jazzy bash -lc \
   "cd ros2_ws && colcon build --symlink-install && colcon test && colcon test-result --verbose"
 ```
-- launch test passes; **watchdog publishes zero velocity within 100 ms of stale odometry**
-  (guide M11)
-- both `Twist` and `TwistStamped` covered by a parameter test
+- [x] Jazzy image and workspace build; `colcon test-result --verbose`: 4 tests,
+  0 errors, 0 failures, 0 skipped.
+- [x] Launch test passes; **watchdog publishes zero velocity within 100 ms of stale odometry**
+  (guide M11). Measured maximum from the watchdog timeout to zero publication:
+  8.31 ms for odometry and 18.95 ms for commands.
+- [x] Parameterized tests cover both `Twist` and `TwistStamped`. From last receipt
+  to zero publication, odometry/command latencies were 108.31/218.95 ms for `Twist`
+  and 107.77/208.93 ms for `TwistStamped`.
+- [x] `make verify` passes in Docker: 222 passed, 36 skipped.
 
 ## Evidence gate (workstation)
 30 cluttered Gazebo trials × 4 modes (120 runs) with 40–80 ms injected delay: node ≥ 50 Hz

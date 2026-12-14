@@ -1,0 +1,330 @@
+"""Code-generated, stage-parametric Frenet racing PSF."""
+
+from pathlib import Path
+from time import perf_counter
+from uuid import uuid4
+
+import casadi as ca
+import numpy as np
+
+from safefilter.config import FilterConfig
+from safefilter.constraints import LowSpeedTerminalSet, SteadyCorneringTerminalSet, TrackCorridor
+from safefilter.models import FrenetBicycle
+from safefilter.models.kinematic_bicycle import _rk4
+from safefilter.solvers.acados_backend import AcadosSolverBackend
+from safefilter.types import FloatArray, ReasonCode, SolverBackend
+
+
+class AcadosRacingBackend(SolverBackend):
+    """Solve the D30 racing OCP with runtime curvature and right/left corridor backoffs.
+
+    States, physical inputs and slacks borrow storage until the next solve. A
+    projection may need up to five RTI updates after a corridor change. Timing
+    includes all updates, preparation and nonlinear rollout.
+
+    An invalid initial chart or unsupported terminal curvature is rejected without a solve.
+    A rollout that leaves the chart is never evidence of infeasibility: as an
+    initial guess it is replaced, as an iterate it costs one update, and an
+    exhausted budget reports status 2.
+    """
+
+    margin_count = 2
+    _tol = 1e-8
+
+    def __init__(
+        self,
+        model: FrenetBicycle,
+        corridor: TrackCorridor,
+        terminal_set: LowSpeedTerminalSet | SteadyCorneringTerminalSet,
+        u_lower: FloatArray,
+        u_upper: FloatArray,
+        config: FilterConfig | None = None,
+        *,
+        build_dir: Path = Path("build/acados"),
+    ) -> None:
+        from acados_template import ACADOS_INFTY, AcadosModel, AcadosOcp, AcadosOcpSolver
+
+        config = config if config is not None else FilterConfig()
+        if (
+            u_lower.shape != (2,)
+            or u_upper.shape != (2,)
+            or not np.isfinite([u_lower, u_upper]).all()
+            or (u_lower > u_upper).any()
+        ):
+            raise ValueError("input bounds must be finite ordered [force, steer] pairs")
+        self._scale = np.maximum(1.0, np.maximum(np.abs(u_lower), np.abs(u_upper)))
+        self._lo, self._hi = u_lower / self._scale, u_upper / self._scale
+        self._neutral = np.clip(np.zeros(2), self._lo, self._hi)
+        self._corner = (
+            terminal_set if isinstance(terminal_set, SteadyCorneringTerminalSet) else None
+        )
+        if isinstance(terminal_set, SteadyCorneringTerminalSet):
+            terminal_set.validate_input_bounds(u_lower, u_upper)
+            envelope = terminal_set.envelope
+        else:
+            envelope = terminal_set
+        self._terminal_lo = np.array([-envelope.n_max_m, -envelope.heading_max_rad, 0.0])
+        self._terminal_hi = np.array([envelope.n_max_m, envelope.heading_max_rad, envelope.v_t_mps])
+        self._half_width = corridor.vehicle_width_m / 2
+        N = config.horizon
+        self._states = np.empty((N + 1, model.n_x))
+        self._scaled = np.empty((N, model.n_u))
+        self._inputs = np.empty_like(self._scaled)
+        self.slacks = np.empty((N + 1, 2))
+        self._p = np.zeros((N + 1, 4))
+        self._p[:-1, 3] = config.time_steps
+        self._chart = np.empty(N)
+        self._augmented = np.zeros(model.n_x + model.n_u)
+
+        ocp, native = AcadosOcp(), AcadosModel()
+        native.name = f"racing_psf_{uuid4().hex}"
+        x, u, k, dx = model.casadi_dynamics()
+        rhs = ca.Function("rhs", [x, u, k], [dx])
+        v, prev = ca.SX.sym("scaled_u", 2), ca.SX.sym("previous_u", 2)
+        dt, widths = ca.SX.sym("dt"), ca.SX.sym("widths", 2)
+        p = ca.vertcat(k, widths, dt)
+        metrics: list[ca.SX] = []
+
+        def chart_rhs(state: ca.SX, control: ca.SX) -> ca.SX:
+            metrics.append(1 - state[1] * k)
+            return rhs(state, control * self._scale, k)
+
+        next_x = _rk4(chart_rhs, x, v, dt)
+        chart = ca.vertcat(*metrics)
+        step = ca.Function("step", [x, v, p], [next_x, ca.mmin(chart)])
+        # Bind the nonlinear rollout once. Stage-major rows match CasADi's
+        # column-major (state, stage) layout without packing in the control loop.
+        rollout = step.mapaccum(N)
+        self._buffer, self._rollout = rollout.buffer()
+        for i, a in enumerate((self._states[0], self._scaled, self._p[:-1])):
+            self._buffer.set_arg(i, a.data)  # type: ignore[call-arg]
+        self._buffer.set_res(0, self._states[1:].data)  # type: ignore[call-arg]
+        self._buffer.set_res(1, self._chart.data)  # type: ignore[call-arg]
+
+        native.x, native.u, native.p = ca.vertcat(x, prev), v, p
+        native.disc_dyn_expr = ca.vertcat(next_x, v)
+        native.cost_y_expr_0 = ca.vertcat(v, x)
+        native.cost_y_expr = ca.vertcat(v - prev, x)
+        native.cost_y_expr_e = x
+        cx, cw, h = corridor.casadi_constraint()
+        faces = ca.Function("faces", [cx, cw], [h])(x, widths)
+        native.con_h_expr_0 = native.con_h_expr = ca.vertcat(faces, chart)
+        native.con_h_expr_e = ca.vertcat(faces, metrics[0])
+        if self._corner is not None:
+            native.con_h_expr_e = ca.vertcat(native.con_h_expr_e, self._corner.residual(x, k))
+        ocp.model = native
+        ocp.parameter_values = np.zeros(4)
+        cost, bounds, opts = ocp.cost, ocp.constraints, ocp.solver_options
+        cost.cost_type_0 = cost.cost_type = cost.cost_type_e = "NONLINEAR_LS"
+        cost.W_0 = 2 * np.diag([1.0] * 2 + [1e-9] * 6)
+        cost.W = 2 * np.diag([1e-3] * 2 + [1e-9] * 6)
+        cost.W_e = 2e-9 * np.eye(6)
+        self._target = np.zeros(8)
+        cost.yref_0 = cost.yref = self._target.copy()
+        cost.yref_e = np.zeros(6)
+        bounds.x0 = self._augmented.copy()
+        bounds.idxbu, bounds.lbu, bounds.ubu = np.arange(2), self._lo, self._hi
+        bounds.idxbx_e = np.arange(1, 4)
+        bounds.lbx_e, bounds.ubx_e = self._terminal_lo, self._terminal_hi
+        for suffix, n_chart in (("_0", 4), ("", 4), ("_e", 1)):
+            n_corner = int(suffix == "_e" and self._corner is not None)
+            setattr(
+                bounds,
+                f"lh{suffix}",
+                np.array([-ACADOS_INFTY] * 2 + [1e-8] * n_chart + [-ACADOS_INFTY] * n_corner),
+            )
+            setattr(
+                bounds,
+                f"uh{suffix}",
+                np.array([0.0] * 2 + [ACADOS_INFTY] * n_chart + [0.0] * n_corner),
+            )
+            setattr(bounds, f"idxsh{suffix}", np.arange(2))
+            for name in ("zl", "zu"):
+                setattr(cost, name + suffix, np.full(2, 1e4))
+            for name in ("Zl", "Zu"):
+                setattr(cost, name + suffix, np.full(2, 2.0))
+
+        opts.N_horizon, opts.time_steps, opts.tf = N, config.time_steps, config.horizon_s
+        opts.cost_scaling = np.ones(N + 1)
+        opts.integrator_type = "DISCRETE"  # same per-interval RK4 map as the reference
+        opts.nlp_solver_type = config.solver_mode
+        opts.nlp_solver_max_iter = 5
+        opts.qp_solver, opts.qp_solver_cond_N = "PARTIAL_CONDENSING_HPIPM", min(5, N)
+        opts.hpipm_mode, opts.qp_solver_iter_max = "BALANCE", 50
+        opts.hessian_approx, opts.regularize_method = "GAUSS_NEWTON", "PROJECT"
+        opts.reg_epsilon = 1e-9  # preserve the reference's small state regularizer
+        opts.tol, opts.qp_tol = 1e-8, 1e-8
+        # Active slack multipliers are O(1e4); use an absolute dual tolerance
+        # appropriate to that scale without loosening primal feasibility.
+        opts.qp_solver_tol_stat = 1e-6
+        if self._corner is not None:
+            # A lightly loaded ellipsoid face has a small multiplier: an accurate
+            # boundary projection needs a smaller interior-point complementarity gap.
+            opts.qp_solver_tol_comp = 1e-10
+        ocp.code_gen_options.code_export_directory = str((build_dir / native.name).resolve())
+        ocp.code_gen_options.json_file = f"{native.name}.json"
+        self._solver = AcadosOcpSolver(ocp, verbose=False)
+        self._rti = config.solver_mode == "SQP_RTI"
+        self._warm = False
+        self.solve_time_s = 0.0
+        self.reason = ReasonCode.SOLVER_FAILED
+
+    def reset_warm_start(self) -> None:
+        """Discard the last episode's primal and dual iterates without rebuilding."""
+        self._solver.reset()
+        self._warm = False
+
+    @property
+    def max_slack(self) -> float:
+        """Maximum realized right/left relaxation in metres."""
+        return float(np.max(self.slacks))
+
+    def solve(
+        self,
+        x0: FloatArray,
+        u_plan: FloatArray,
+        margins: FloatArray,
+        params: FloatArray | None = None,
+    ) -> tuple[int, FloatArray, FloatArray]:
+        """Return native-style status, nonlinear rollout and physical inputs."""
+        if x0.shape != (6,) or u_plan.shape != (2,):
+            raise ValueError("x0 and u_plan must be Frenet state and input vectors")
+        if (
+            params is None
+            or params.shape != self._p[:, :3].shape
+            or margins.shape != self.slacks.shape
+        ):
+            raise ValueError("params and margins must have shapes (N+1, 3) and (N+1, 2)")
+        start = perf_counter()
+        if not all(np.isfinite(a).all() for a in (params, margins, x0, u_plan)):
+            return self._finish(1, start)
+        if (margins < 0).any() or (params[:, 1:] < 0).any():
+            raise ValueError("corridor widths and margins must be nonnegative")
+        if 1 - x0[1] * params[0, 0] < 1e-8:
+            return self._finish(9, start)
+        if self._corner is not None and abs(params[-1, 0]) > self._corner.envelope.kappa_max:
+            return self._finish(9, start)
+        self._states[0] = x0
+        self._p[:, 0] = params[:, 0]
+        np.subtract(params[:, 1:], margins, out=self._p[:, 1:3])
+        proposal = self._target[:2]
+        np.divide(u_plan, self._scale, out=proposal)
+        if self._warm:
+            self._scaled[:-1] = self._scaled[1:]
+        else:
+            self._scaled[:] = np.clip(proposal, self._lo, self._hi)
+        np.clip(proposal, self._lo, self._hi, out=self._scaled[0])
+        pinnable = self._seed()
+        solver = self._solver
+        solver.set_flat("p", self._p.ravel())
+        solver.cost_set(0, "yref", self._target)
+        self._augmented[:6] = x0
+        self._augmented[6:] = 0
+        solver.set(0, "lbx", self._augmented)
+        solver.set(0, "ubx", self._augmented)
+        for i, v in enumerate(self._scaled):
+            solver.set(i, "x", self._augmented)
+            solver.set(i, "u", v)
+            self._augmented[:6], self._augmented[6:] = self._states[i + 1], v
+        solver.set(len(self._scaled), "x", self._augmented)
+
+        # As in the IPOPT reference, preserve a feasible first input exactly.
+        if pinnable and (self._lo <= proposal).all() and (proposal <= self._hi).all():
+            solver.constraints_set(0, "lbu", proposal)
+            solver.constraints_set(0, "ubu", proposal)
+            status, admissible = self._iterate()
+            if admissible and self.max_slack <= self._tol and self._terminal_ok():
+                return self._finish(0, start)
+            if status not in (0, 2, 3, 4, 9):
+                return self._finish(status, start)
+
+        solver.constraints_set(0, "lbu", self._lo)
+        solver.constraints_set(0, "ubu", self._hi)
+        # A change in the active set can invalidate the RTI linearization.
+        # Bound defect corrections; never promote an inconsistent QP to success.
+        for _ in range(5 if self._rti else 1):
+            status, admissible = self._iterate()
+            if status:
+                return self._finish(status, start)
+            if (
+                admissible
+                and self._terminal_ok()
+                and (not self._rti or solver.get_residuals(recompute=True)[1] <= self._tol)
+            ):
+                return self._finish(0, start)
+        return self._finish(2, start)
+
+    def _seed(self) -> bool:
+        """Complete the initial iterate; return whether the proposal's first step is unrelaxed.
+
+        Fall back from the guessed inputs to coasting after the first input, then
+        to holding the initial state, moved to the centerline at nodes whose chart
+        excludes it. Every guess therefore gives a finite linearization.
+        """
+        admissible = self._evaluate()
+        first_step = self._chart[0] >= 1e-8 and np.isfinite(self._states[1]).all()
+        pinnable = bool(first_step) and self._inside(0) and self._inside(1)
+        if self._corner is not None and len(self._scaled) == 1:
+            pinnable = pinnable and self._terminal_ok()
+        if not admissible:
+            self._scaled[1:] = self._neutral
+            if not self._evaluate():
+                self._states[1:] = self._states[0]
+                np.multiply(self._p[1:, 0], -self._states[0, 1], out=self._chart)
+                self._states[1:, 1][self._chart < 1e-8 - 1.0] = 0.0
+        return pinnable
+
+    def _inside(self, stage: int) -> bool:
+        right, left = self._p[stage, 1:3]
+        n = self._states[stage, 1]
+        return bool(self._half_width - right <= n <= left - self._half_width)
+
+    def _iterate(self) -> tuple[int, bool]:
+        """Run the solver once; return its status and whether the rollout is admissible."""
+        status = int(self._solver.solve())
+        if status:
+            return status, False
+        for i, v in enumerate(self._scaled):
+            v[:] = self._solver.get(i, "u")
+            if (v < self._lo - self._tol).any() or (v > self._hi + self._tol).any():
+                return 4, False  # the QP reported success outside its own bounds
+            np.clip(v, self._lo, self._hi, out=v)
+        return 0, self._evaluate()
+
+    def _evaluate(self) -> bool:
+        """Roll the inputs out; measure slacks only for a finite rollout inside the chart."""
+        self._rollout()
+        if not np.isfinite(self._states).all() or not np.isfinite(self._chart).all():
+            return False
+        if np.min(self._chart) < 1e-8 or 1 - self._states[-1, 1] * self._p[-1, 0] < 1e-8:
+            return False
+        n = self._states[:, 1]
+        np.subtract(self._half_width, self._p[:, 1:3], out=self.slacks)
+        self.slacks[:, 0] -= n
+        self.slacks[:, 1] += n
+        np.maximum(self.slacks, 0.0, out=self.slacks)
+        return True
+
+    def _terminal_ok(self) -> bool:
+        end = self._states[-1, 1:4]
+        return bool(
+            (end >= self._terminal_lo - self._tol).all()
+            and (end <= self._terminal_hi + self._tol).all()
+            and (
+                self._corner is None
+                or float(self._corner.residual(self._states[-1], self._p[-1, 0])) <= self._tol
+            )
+        )
+
+    def _finish(self, status: int, start: float) -> tuple[int, FloatArray, FloatArray]:
+        self.reason = AcadosSolverBackend.status_to_reason(status)
+        if status:
+            self.reset_warm_start()
+            self._states.fill(np.nan)
+            self._inputs.fill(np.nan)
+            self.slacks.fill(np.nan)
+        else:
+            np.multiply(self._scaled, self._scale, out=self._inputs)
+            self._warm = True
+        self.solve_time_s = perf_counter() - start
+        return status, self._states, self._inputs
