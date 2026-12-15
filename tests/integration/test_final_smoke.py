@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 pytestmark = [pytest.mark.acados, pytest.mark.bench]
 
 
-def test_final_smoke(tmp_path: Path) -> None:
+def _run_final_smoke(tmp_path: Path, *overrides: str) -> Path:
     weights = tmp_path / "weights.npz"
     arrays = {
         "input_mean": np.zeros(5),
@@ -33,6 +33,7 @@ def test_final_smoke(tmp_path: Path) -> None:
             "experiment=final_smoke",
             f"output_root={tmp_path}",
             f"experiment.ensemble_path={weights}",
+            *overrides,
         ],
         cwd=ROOT,
         capture_output=True,
@@ -41,7 +42,19 @@ def test_final_smoke(tmp_path: Path) -> None:
         check=False,
     )
     assert result.returncode == 0, "\n".join(result.stderr.splitlines()[-20:])
+    return tmp_path / "final_smoke"
 
+
+def test_full_sqp_converges_on_final_smoke(tmp_path: Path) -> None:
+    run = _run_final_smoke(tmp_path, "experiment.variants=[A6_sqp_full]")
+    summary = json.loads((run / "A6_sqp_full" / "smoke_summary.json").read_text(encoding="utf-8"))
+    assert (summary["episodes"], summary["steps"]) == (2, 16)
+    for key in ("solver_failures", "nonzero_status_steps", "non_nominal_steps"):
+        assert summary[key] == 0, (key, summary["first_failure"])
+
+
+def test_final_smoke(tmp_path: Path) -> None:
+    run = _run_final_smoke(tmp_path)
     variants = {
         "B0_no_filter",
         "B1_ecbf_qp",
@@ -57,7 +70,6 @@ def test_final_smoke(tmp_path: Path) -> None:
         "A5_uncal",
         "A6_sqp_full",
     }
-    run = tmp_path / "final_smoke"
     assert {path.name for path in run.iterdir() if path.is_dir()} == variants
     expected_seeds = [
         int(child.generate_state(1, dtype=np.uint64)[0])

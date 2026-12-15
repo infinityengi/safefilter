@@ -14,10 +14,15 @@ table), `paper/` (IEEEtran report), `slides/`, slurm/Apptainer scripts, README r
 
 ## Agent gate
 ```bash
-uv run --extra bench python benchmarks/run_mc.py experiment=final_smoke   # 2 episodes × 13 variants
-uv run --extra bench --extra viz python benchmarks/make_figures.py runs/final_smoke
+make bench ARGS='benchmarks/run_mc.py experiment=final_smoke' &&
+make bench ARGS='benchmarks/stats.py runs/final_smoke' &&
+make bench ARGS='benchmarks/make_figures.py runs/final_smoke --out runs/final_smoke/figures' &&
+make verify
 ```
-Results table and every figure in spec §16.2 are **generated from logs** (no hand-typed numbers).
+The job must exit 0 and complete 2 episodes for each of the 13 variants. For every
+filtered variant except B0, `solver_failures`, `nonzero_status_steps`, and
+`non_nominal_steps` must all be zero. Results table and every figure in spec §16.2
+are **generated from logs** (no hand-typed numbers).
 
 ## Evidence gate (CLAIX)
 13 variants × 130 episodes (1,690) + extensions to ≥ 299 for headline claims; Clopper–Pearson,

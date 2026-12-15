@@ -121,3 +121,46 @@ def test_compare_reads_current_summary_and_resolves_seeds_from_manifests(tmp_pat
     assert comparison["mcnemar_pvalue"] == 1
     assert comparison["n_lap_time_pairs"] == 0
     assert comparison["wilcoxon_pvalue"] is None
+
+
+def test_compare_reads_run_mc_logs_and_retains_unrecorded_seeds(tmp_path: Path) -> None:
+    import pandas as pd
+    from benchmarks.stats import compare
+
+    for variant, outcomes in (
+        ("reference", {10: [False, True, False], 20: [False]}),
+        ("other", {10: [False]}),
+        ("interrupted", {}),
+    ):
+        folder = tmp_path / variant
+        folder.mkdir()
+        seeds = [10, 20, 30]
+        if variant != "other":
+            (folder / "manifest.json").write_text(json.dumps({"seeds": {"episodes": seeds}}))
+        if outcomes:
+            (folder / "smoke_summary.json").write_text(json.dumps({"episodes": len(outcomes)}))
+        for i, seed in enumerate(seeds):
+            episode = f"episode_{i:04d}"
+            manifest = json.dumps({"seeds": {"episode": seed}})
+            if seed in outcomes:
+                steps = pd.DataFrame({"off_track": outcomes[seed]})
+                steps.to_parquet(folder / f"{episode}.parquet")
+                pd.DataFrame({"solve_time_s": [0.01]}).to_parquet(
+                    folder / f"{episode}.timing.parquet"
+                )
+                (folder / f"{episode}.timing.manifest.json").write_text(manifest)
+            if seed in outcomes or (variant == "other" and seed == 20):
+                (folder / f"{episode}.manifest.json").write_text(manifest)
+
+    report = compare(tmp_path, reference="reference")
+    assert report["lap_times_available"] is False
+    assert report["variants"]["reference"]["violating_episodes"] == 1
+    assert report["variants"]["reference"]["failed_seeds"] == [30]
+    assert report["variants"]["other"]["observed_episodes"] == 1
+    assert report["variants"]["other"]["missing_seeds"] == [20, 30]
+    assert report["variants"]["other"]["adverse_episodes"] == 2
+    assert report["variants"]["interrupted"]["observed_episodes"] == 0
+    assert report["variants"]["interrupted"]["failed_seeds"] == [10, 20, 30]
+    assert report["variants"]["interrupted"]["adverse_episodes"] == 3
+    assert report["comparisons"]["other"]["n_pairs"] == 3
+    assert report["comparisons"]["other"]["reference_only_adverse"] == 1

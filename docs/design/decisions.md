@@ -104,3 +104,9 @@ rollout that met the terminal constraints. The old `1e-8` cutoff rejected the it
 The new cutoff is over three orders of magnitude below that replay's smallest applied
 margin (`1.67e-3 m`). Keep `1e-8` for the input-bound, terminal-box and steady-cornering
 checks; the pinned path, correction budget and status codes are unchanged.
+
+**D40 (M12.7).** Use an NLP iteration cap of 50 rather than the §12 trial value of 5
+for racing full SQP (A6). At 5, `final_smoke` returned MAXITER on 3 of 16 steps,
+starting at episode 0, step 6. Allow more iterations to meet the same convergence
+criteria; do not accept MAXITER as success. The QP settings, warm start, tolerances
+and RTI iteration budgets are unchanged. The larger cap is not a timing guarantee.

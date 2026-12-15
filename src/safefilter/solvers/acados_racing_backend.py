@@ -174,7 +174,7 @@ class AcadosRacingBackend(SolverBackend):
         opts.cost_scaling = np.ones(N + 1)
         opts.integrator_type = "DISCRETE"  # same per-interval RK4 map as the reference
         opts.nlp_solver_type = config.solver_mode
-        opts.nlp_solver_max_iter = 5
+        opts.nlp_solver_max_iter = 50 if config.solver_mode == "SQP" else 5
         opts.qp_solver, opts.qp_solver_cond_N = "PARTIAL_CONDENSING_HPIPM", min(5, N)
         opts.hpipm_mode, opts.qp_solver_iter_max = "BALANCE", 50
         opts.hessian_approx, opts.regularize_method = "GAUSS_NEWTON", "PROJECT"

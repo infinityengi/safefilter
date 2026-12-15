@@ -146,7 +146,10 @@ def _read_summary(source: Path) -> pd.DataFrame:
     parquet = source / "episodes.parquet"
     if parquet.is_file():
         return pd.read_parquet(parquet)
-    with (source / "summary.json").open(encoding="utf-8") as stream:
+    summary = source / "summary.json"
+    if not summary.is_file():
+        return _read_run_mc(source)
+    with summary.open(encoding="utf-8") as stream:
         rows = json.load(stream)["episodes"]
     for row in rows:
         if "seed" not in row:
@@ -156,19 +159,62 @@ def _read_summary(source: Path) -> pd.DataFrame:
     return pd.DataFrame.from_records(rows)
 
 
-def _index_episodes(frame: pd.DataFrame) -> dict[str, dict[int, _Episode]]:
+def _read_run_mc(source: Path) -> pd.DataFrame:
+    rows = []
+    for folder in sorted(path for path in source.iterdir() if path.is_dir()):
+        logs = {
+            path
+            for path in folder.glob("episode_*.parquet")
+            if not path.name.endswith(".timing.parquet")
+        }
+        sidecars = {
+            path.with_name(path.name.removesuffix(".manifest.json") + ".parquet")
+            for path in folder.glob("episode_*.manifest.json")
+            if not path.name.endswith(".timing.manifest.json")
+        }
+        recorded_seeds = set()
+        for log in sorted(logs | sidecars):
+            with log.with_suffix(".manifest.json").open(encoding="utf-8") as stream:
+                seed = json.load(stream)["seeds"]["episode"]
+            recorded_seeds.add(seed)
+            violated = None
+            if log in logs:
+                off_track = pd.read_parquet(log, columns=["off_track"])["off_track"]
+                if off_track.isna().any():
+                    raise ValueError(f"{log}: off_track must not contain nulls")
+                if not off_track.empty:
+                    violated = bool(off_track.any())
+            rows.append({"variant": folder.name, "seed": seed, "violated": violated})
+
+        manifest = folder / "manifest.json"
+        if manifest.is_file():
+            with manifest.open(encoding="utf-8") as stream:
+                expected_seeds = json.load(stream)["seeds"].get("episodes", [])
+            rows.extend(
+                {"variant": folder.name, "seed": seed, "violated": None}
+                for seed in expected_seeds
+                if seed not in recorded_seeds
+            )
+    if not rows:
+        raise ValueError(
+            f"{source} must contain episode logs or seed manifests under variant directories"
+        )
+    return pd.DataFrame.from_records(rows)
+
+
+def _index_episodes(frame: pd.DataFrame) -> dict[str, dict[int, _Episode | None]]:
     required = {"variant", "seed", "violated"}
     if missing := required.difference(frame.columns):
         raise ValueError(f"episode summary must contain {', '.join(sorted(missing))}")
-    variants: dict[str, dict[int, _Episode]] = {}
+    variants: dict[str, dict[int, _Episode | None]] = {}
     for row in frame.to_dict(orient="records"):
         variant, seed, violated = row["variant"], row["seed"], row["violated"]
         if not isinstance(variant, str) or not variant:
             raise ValueError("variant must be a nonempty name")
         if isinstance(seed, bool) or not isinstance(seed, Integral):
             raise ValueError(f"{variant}: seed must be an integer")
-        if not isinstance(violated, (bool, np.bool_)):
-            raise ValueError(f"{variant} seed {seed}: violated must be boolean")
+        if violated is not None and not isinstance(violated, (bool, np.bool_)):
+            raise ValueError(f"{variant} seed {seed}: violated must be boolean or null")
         episodes = variants.setdefault(variant, {})
         if seed in episodes:
             raise ValueError(f"{variant}: seed {seed} must occur only once")
@@ -176,27 +222,32 @@ def _index_episodes(frame: pd.DataFrame) -> dict[str, dict[int, _Episode]]:
         lap_time = None if pd.isna(value) else float(value)
         if lap_time is not None and (not math.isfinite(lap_time) or lap_time <= 0):
             raise ValueError(f"{variant} seed {seed}: lap time must be positive and finite or null")
-        episodes[int(seed)] = _Episode(bool(violated), lap_time)
+        episodes[int(seed)] = None if violated is None else _Episode(bool(violated), lap_time)
     return variants
 
 
 def compare(run_dir: str | Path | pd.DataFrame, reference: str = "B2_nominal_psf") -> _Report:
     """Compare episode rows from a DataFrame, Parquet file, or run directory.
 
-    A directory supplies ``episodes.parquet`` or the existing ``summary.json`` and
-    episode manifests. Rows use ``variant``, ``seed``, ``violated`` and optional
-    ``lap_time_s``. Missing episodes and null lap times (when reported) count
-    as failures. McNemar tests violation-or-failure across the union of seeds;
+    A directory supplies ``episodes.parquet``, ``summary.json`` with episode
+    manifests, or per-variant run_mc logs and manifests. Rows use ``variant``,
+    ``seed``, ``violated`` (null for an unobserved episode), and optional
+    ``lap_time_s``. Missing episodes and null lap times (when reported) count as
+    failures. McNemar tests violation-or-failure across the union of seeds;
     lap-time statistics are conditional on both runs having a measured time.
-    Violation intervals describe recorded violation labels only; the adverse
-    intervals also account for failures and are the conservative endpoint.
+    Violation intervals describe recorded labels only (the full unit interval
+    when none are recorded); adverse intervals also account for failures.
     Holm adjusts all available paired tests in the report as one family.
     """
     frame = run_dir if isinstance(run_dir, pd.DataFrame) else _read_summary(Path(run_dir))
-    variants = _index_episodes(frame)
-    if reference not in variants:
+    indexed = _index_episodes(frame)
+    if reference not in indexed:
         raise ValueError(f"episode summary must contain reference variant {reference!r}")
-    seeds = sorted({seed for episodes in variants.values() for seed in episodes})
+    seeds = sorted({seed for episodes in indexed.values() for seed in episodes})
+    variants = {
+        variant: {seed: episode for seed, episode in episodes.items() if episode is not None}
+        for variant, episodes in indexed.items()
+    }
     lap_times_available = "lap_time_s" in frame.columns
     report: _Report = {
         "reference": reference,
@@ -218,8 +269,14 @@ def compare(run_dir: str | Path | pd.DataFrame, reference: str = "B2_nominal_psf
         report["variants"][variant] = {
             "observed_episodes": n_observed,
             "violating_episodes": n_violations,
-            "violation_ci95": list(clopper_pearson(n_violations, n_observed)),
-            "violation_upper95": clopper_pearson(n_violations, n_observed, alternative="less")[1],
+            "violation_ci95": (
+                list(clopper_pearson(n_violations, n_observed)) if n_observed else [0.0, 1.0]
+            ),
+            "violation_upper95": (
+                clopper_pearson(n_violations, n_observed, alternative="less")[1]
+                if n_observed
+                else 1.0
+            ),
             "failed_seeds": failed,
             "missing_seeds": missing,
             "adverse_episodes": n_adverse,

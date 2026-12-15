@@ -4,8 +4,10 @@ axes.spines.top: False
 axes.spines.right: False
 axes.grid: True
 axes.axisbelow: True
+axes.prop_cycle: cycler('color', ['0072B2', 'D55E00', '009E73', 'CC79A7', 'E69F00', '56B4E9', '000000'])
 grid.alpha: 0.2
 font.size: 9
+lines.linewidth: 1.5
 legend.frameon: False
 svg.fonttype: none
 svg.hashsalt: safefilter
