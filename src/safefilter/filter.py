@@ -10,6 +10,13 @@ import numpy as np
 
 from safefilter.backup import BackupSupervisor
 from safefilter.config import FilterConfig
+from safefilter.tightening import (
+    ConstantSchedule,
+    CovarianceTube,
+    EnsembleTube,
+    GeometricSchedule,
+    MarginCombiner,
+)
 from safefilter.types import (
     BackupController,
     DynamicsModel,
@@ -37,7 +44,9 @@ class SafetyFilter:
     backup
         Terminal / emergency controller.
     tightening
-        Uncertainty sources that add per-stage margins (empty = nominal PSF).
+        Sources selected at construction (empty = nominal PSF). ``ensemble``,
+        ``latency`` and ``estimation`` use their respective config switches;
+        a plain ``CovarianceTube`` is an estimator track seeded by ``P_est``.
     config
         Filter settings.
     """
@@ -55,16 +64,50 @@ class SafetyFilter:
         self.backup = backup
         self.tightening = tuple(tightening)
         self.config = config if config is not None else FilterConfig()
-        if any(module.enabled for module in self.tightening):
-            raise ValueError("tightening modules must be disabled for the nominal filter")
         N, nx, nu = self.config.horizon, model.n_x, model.n_u
         self._max_age_s = (
             self.config.time_steps[0]
             if self.config.max_estimate_age_s is None
             else self.config.max_estimate_age_s
         )
-        self._margins = np.zeros((N + 1, getattr(solver, "margin_count", 2 * (nx + nu))))
+        nc = int(getattr(solver, "margin_count", 2 * (nx + nu)))
+        self._margins = np.zeros((N + 1, nc))
         self._margins.setflags(write=False)
+        switches = {
+            "ensemble": self.config.use_ensemble_tightening,
+            "latency": self.config.use_latency_tightening,
+            "estimation": self.config.use_estimation_tightening,
+            "covariance": self.config.use_estimation_tightening,
+        }
+        sources = tuple(m for m in self.tightening if m.enabled and switches.get(m.name, True))
+        self._gate_only = tuple(
+            m
+            for m in self.tightening
+            if isinstance(m, EnsembleTube)
+            and m.enabled
+            and self.config.use_certainty_constraint
+            and not self.config.use_ensemble_tightening
+        )
+        self._sources = np.empty((1 + len(sources), N + 1, nc))
+        self._modules = tuple(zip(sources, self._sources[1:], strict=True))
+        self._combiner = MarginCombiner((N + 1, nc), method=self.config.combination_mode)
+        self._racing = model.name == "frenet_bicycle" and nc == 2
+        self._box = nc == 2 * (nx + nu)
+        rows = np.zeros((nc, nx))
+        if self._racing:
+            rows[:, 1] = (-1, 1)
+        elif self._box:
+            rows[:nx] = np.eye(nx)
+            rows[nx : 2 * nx] = -rows[:nx]
+        self._needs_gradients = not (self._racing or self._box) and any(
+            not isinstance(m, (ConstantSchedule, GeometricSchedule)) for m in sources
+        )
+        self._gradients = np.broadcast_to(rows, (N + 1, nc, nx))
+        self._lateral_cap = np.empty_like(self._margins)
+        self._trusted_states = np.empty((N + 1, nx))
+        self._shift_x = np.empty_like(self._trusted_states)
+        self._shift_u = np.empty((N, nu))
+        self._have_plan = False
         self._no_prediction = np.full((N + 1, nx), np.nan)
         self._no_prediction.setflags(write=False)
         self._finite_x = np.empty((N + 1, nx), dtype=bool)
@@ -80,8 +123,12 @@ class SafetyFilter:
             deadline_s=self.config.deadline_s,
             slack_tol=1e-6,
             residual_tol=1e-6,
-            certainty_min=self.config.certainty_threshold,
-            low_certainty_steps=1,  # Certainty is identically one for the nominal OCP.
+            certainty_min=(
+                self.config.certainty_threshold
+                if self.config.certainty_min is None
+                else self.config.certainty_min
+            ),
+            low_certainty_steps=self.config.low_certainty_steps,
         )
 
     def reset(self, x0: FloatArray) -> None:
@@ -89,11 +136,87 @@ class SafetyFilter:
         if x0.shape != self._last_x.shape or not np.isfinite(x0).all():
             raise ValueError("x0 must be a finite vector matching the model state")
         self._last_x[:] = x0
+        self._have_plan = False
         self._next = self.config.horizon
         self._supervisor = self._new_supervisor()
         reset_warm_start = getattr(self.solver, "reset_warm_start", None)
         if reset_warm_start is not None:
             reset_warm_start()
+
+    def _shift_plan(self, x: FloatArray, u: FloatArray) -> None:
+        if not self._have_plan:
+            self._shift_x[:] = x
+            self._shift_u[:] = u
+            return
+        remaining = self.config.horizon - self._next
+        self._shift_x[: remaining + 1] = self._trusted_states[self._next :]
+        self._shift_u[:remaining] = self._plan[self._next :]
+        self._shift_x[remaining + 1 :] = self._trusted_states[-1]
+        self._shift_u[remaining:] = self._plan[-1]
+
+    def _tighten(
+        self,
+        base: FloatArray,
+        params: FloatArray | None,
+        P_est: FloatArray | None,
+        context: dict[str, object] | None,
+    ) -> tuple[FloatArray, float]:
+        if (
+            params is not None
+            and params.size
+            and not (isfinite(np.min(params)) and isfinite(np.max(params)))
+        ):
+            return base, float("nan")
+        certainty = 1.0
+        for tube in self._gate_only:
+            c = tube.assess(self._shift_x, self._shift_u)
+            if not isfinite(c):
+                return base, c
+            certainty = min(certainty, c)
+        if not self._modules:
+            return base, certainty
+
+        gradients = self._gradients
+        if context is not None and "constraint_gradients" in context:
+            gradients = np.asarray(context["constraint_gradients"], dtype=np.float64)
+            if gradients.shape != self._gradients.shape:
+                raise ValueError("constraint_gradients must match stages, constraints and states")
+        elif self._needs_gradients:
+            raise ValueError("constraint_gradients must be supplied for this backend")
+        curvatures = None
+        if self._racing and params is not None:
+            if params.shape != (self.config.horizon + 1, 3):
+                raise ValueError("racing params must have shape (N+1, 3)")
+            if np.min(params[:, 1:]) < 0:
+                raise ValueError("corridor widths must be non-negative")
+            curvatures = params[:, 0]
+        self._sources[0] = base
+        for module, slot in self._modules:
+            if isinstance(module, EnsembleTube):
+                values = module.margins(
+                    self._shift_x, self._shift_u, gradients, None, curvatures=curvatures
+                )
+                if not isfinite(module.min_certainty):
+                    return base, module.min_certainty
+                certainty = min(certainty, module.min_certainty)
+            else:
+                p0 = P_est if module.name in ("covariance", "estimation") else None
+                values = module.margins(self._shift_x, self._shift_u, gradients, p0)
+            if values.shape != base.shape:
+                raise ValueError("module margins must match the backend's stages and constraints")
+            slot[:] = values
+            if self._box and isinstance(module, CovarianceTube):
+                nx, nu = self.model.n_x, self.model.n_u
+                inputs = module.input_margins()
+                slot[:-1, 2 * nx : 2 * nx + nu] = inputs
+                slot[:-1, 2 * nx + nu :] = inputs
+        if not isfinite(np.max(self._sources)):
+            return base, float("nan")
+        combined = self._combiner.combine(self._sources)
+        if self._racing and params is not None:
+            np.multiply(params[:, 1:], 0.85, out=self._lateral_cap)
+            np.minimum(combined, self._lateral_cap, out=combined)
+        return combined, certainty
 
     def filter(
         self,
@@ -117,14 +240,15 @@ class SafetyFilter:
         P_est
             Estimator covariance of ``x_hat`` (enables estimator tightening).
         context
-            Optional stage-major ``params`` and ``margins`` arrays. Racing uses
-            ``[curvature, right_width, left_width]`` and ``[right, left]`` back-offs.
+            Optional stage-major ``params``, ``margins`` (an additional source), and
+            ``constraint_gradients`` (N+1, n_c, n_x). Racing uses ``[curvature,
+            right_width, left_width]`` and ``[right, left]`` back-offs.
 
         Notes
         -----
-        Without supplied margins the nominal OCP uses zero back-offs.
-        Predictions borrow backend storage and should be copied if retained beyond
-        the next solve. The applied input is independent of the backend's buffers.
+        Enabled modules use the unconsumed trusted plan, repeating its final node
+        and input at the tail. Before the first plan, repeat the estimate and proposal.
+        Predictions and computed margins borrow storage; copy them if retained.
         """
         start = monotonic()
         if x_hat.shape != (self.model.n_x,) or u_plan.shape != (self.model.n_u,):
@@ -149,6 +273,11 @@ class SafetyFilter:
             if "params" in context:
                 params = np.asarray(context["params"], dtype=np.float64)
         states, inputs = self._no_prediction, self._plan
+        certainty = 1.0
+        if not (invalid or stale) and (self._modules or self._gate_only):
+            self._shift_plan(x_hat, u_plan)
+            margins, certainty = self._tighten(margins, params, P_est, context)
+            invalid |= not isfinite(certainty)
         if not (invalid or stale):
             before_solve = monotonic()
             status, states, inputs = self.solver.solve(x_hat, u_plan, margins, params)
@@ -170,11 +299,14 @@ class SafetyFilter:
             max_slack=max_slack,
             residual=residual,
             plan_exhausted=self._next == self.config.horizon,
-            certainty=1.0,
+            certainty=certainty if self.config.use_certainty_constraint else 1.0,
             estimate_stale=stale,
             nan_detected=invalid,
         )
         if mode is FilterMode.NOMINAL:
+            if self._modules or self._gate_only:
+                self._trusted_states[:] = states
+                self._have_plan = True
             self._plan[:] = inputs
             self._next = 1
             action = self._plan[0]
@@ -182,6 +314,7 @@ class SafetyFilter:
             action = self._plan[self._next]
             self._next += 1
         else:
+            self._have_plan = False
             action = self.backup(self._last_x)
             if action.shape != (self.model.n_u,) or not np.isfinite(action).all():
                 raise ValueError("backup action must be a finite vector matching the model input")
@@ -196,7 +329,7 @@ class SafetyFilter:
             solver_status=status,
             solve_time_s=solve_time_s,
             total_time_s=monotonic() - start,
-            min_certainty=1.0,
+            min_certainty=certainty,
             predicted_states=states,
             margins=margins,
         )

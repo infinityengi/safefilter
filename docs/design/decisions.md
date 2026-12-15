@@ -41,6 +41,8 @@ One line per decision. Newest at the bottom. When a decision changes the design,
 | D33 | B1 `EcbfQp` is the textbook ECBF-QP by default; optional `braking_viability=True` adds p + v²/(2 a_max) ≤ p_max. The 500-start braking-viable-set gate applies to the option | A fixed-pole ECBF cannot keep the full braking-viable set safe (p=1.99994, v=0.01 crosses the wall); the default stays a faithful weak baseline | user |
 | D34 | B0 passes through; all five smoke variants use pure pursuit (1.2 overspeed factor, friction 0.65) and 1.8 m vehicle width. B1–B4 share force bounds [−3500, 3000] N and steer bounds ±0.45 rad. B1 uses gains (4, 5) and fallback [−3500 N, 0 rad]. B2–B4 use D30's offline grid (15 × 20 ms + 15 × 60 ms), 120 s deadline/estimate age, and terminal parameters (5 m/s, 0.25 m, 0.12 rad, 0.7 friction, 0.08 1/m curvature). B3 adds a 0.5 mm/tick design disturbance, a 0.18 m clearance reference with an 85% margin cap, and 5 m/s straight-line LQR with Bryson scales (2, 0.25, 0.12, 1, 1, 0.5) and (1000, 0.2). B4 uses exact episode state and parameters, with no command delay or jitter | Reuse the M4 smoke driver and nominal limits; B1 poles (−4, −1) 1/s give fast and gentle non-oscillatory responses; B3 uses configured design assumptions, not measured error or fitted outcomes; B4 is a privileged reference. Host-only offline solver settings are not real-time claims | agent |
 | D35 | Complete D30: B2 selects `terminal_kind: steady_cornering`; `low_speed` selects the original M4 box. Both racing backends enforce the same hard terminal residual at the **last node's** curvature. | At n = 0.25 m, heading = 0.10 rad, vx = 4 m/s, vy = yaw rate = 0, κ = 0.08/m, the box admits outward motion (ṅ = 4 sin(0.10)). A speed cap alone cannot make this face invariant. | user + agent |
+| D36 | `safefilter:dev` includes the `bench` extra and Gymnasium; benchmark smokes needing acados run through `make bench`. | Use build-time dependencies and the container's Python rather than creating a host-mounted venv at runtime. | agent |
+| D37 | The acados racing backend solves the steady-cornering terminal from outside the ellipsoid by (1) a cold-start guess from the terminal controller's closed-loop rollout and (2) a proximal term on the terminal state, anchored at the current iterate, with metric = ellipsoid Hessian and weight 3e-2. The constraint, tolerances, status codes and supervisor are unchanged. | Measured cause: the Gauss-Newton Hessian has no curvature for the thin ellipsoid, so the cheapest linearized step runs the weakly weighted lateral states (n, heading) to their box bounds and overshoots (g_end 4.8, then 45, 20, 54, ...: a 2-cycle). The proximal term has zero gradient at its anchor, so converged KKT points are those of D35; it only damps steps. | agent |
 
 **D35 construction.** Progress `s` is free. At 4 m/s longitudinal speed solve the nominal
 Frenet model for zero rates of `(n, heading, vx, vy, yaw rate)` at `n = 0`. Interpolate
@@ -63,3 +65,33 @@ grid. The gate samples 10,000 states on and inside the five-dimensional sections
 straight, left and right arcs, including outward normal velocity at the boundary. It
 checks the unsaturated input and membership after **each** of five 20 ms NumPy RK4
 steps (0.10 s). The low-speed box is retained for comparison, not claimed invariant.
+
+**D37 measurements (M7.6c; Docker, 72 cases: v0 in {4.25, 4.5, 4.75, 5.0} m/s x proposal
+{(0,0), (-1500,0), (3000,0)} x kappa {-3.7e-6, 0.04, -0.07} x margin {0, 0.03}; horizon 30,
+widths 6.137/5.94; CasADi status 0 in all 72).**
+
+| Variant | acados status 0 |
+|---|---|
+| before (cold start = held proposal, GN only) | 0 / 72 (all status 2) |
+| terminal-controller guess only | 0 / 72 |
+| proximal term only (1e-4 or 1e-2) | 16 / 72 |
+| guess + proximal 1e-3 | 70 / 72 |
+| guess + proximal 1e-2 | 72 / 72 |
+| guess + proximal 1e-1 | 72 / 72 |
+| guess + proximal 1 | 70 / 72 |
+
+With the guess and proximal weight 1e-2, the largest per-component first-input difference
+to CasADi was 9e-5 relative (below the 1e-3 agreement tolerance) and the median acados solve was
+1.8 ms. The remaining two failures at 1e-3 and 1 are v0 = 5 m/s, kappa = -0.07. Rejected:
+MERIT_BACKTRACKING (needs an SQP-built solver and fixed only v0 = 4.25 in the M7.6b
+incident), rescaling the residual (a tangent half-space is invariant to scaling), slack
+or looser tolerances (forbidden by the card). 3e-2 sits between the two passing weights.
+
+**D37 addendum (pinned polish).** At v0 = 5 m/s, kappa = -0.07, proposal (3000 N, 0) the unpinned
+solve returned steer -2.26e-5 rad where CasADi returns exactly 0: the proposal is feasible, but the
+first pinned attempt starts too far from the ellipsoid to converge in one RTI step, and the
+unpinned optimum carries a dual-tolerance-sized offset (qp_solver_tol_stat 1e-6). After an unpinned
+success, the backend now retries the pinned solve from the converged iterate and keeps it only if it
+is admissible, slack-free and terminal-feasible; otherwise the unpinned plan is restored. No
+tolerance, threshold, status code or constraint changed. 72/72 agreement cases and `make verify`
+(335 passed) pass.

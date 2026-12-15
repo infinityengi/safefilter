@@ -1,0 +1,8 @@
+defaults:
+  - /filter/nominal_psf@_here_
+  - _self_
+
+backend: acados_racing
+tightening:
+  kind: constant
+  epsilon_m: 0.03

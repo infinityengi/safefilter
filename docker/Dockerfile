@@ -3,7 +3,7 @@
 # safefilter development image.
 #
 #   toolchain : Ubuntu 24.04 (Python 3.12) + acados (pinned) + acados_template
-#   dev       : toolchain + safefilter[dev] installed editable at /ws/safefilter
+#   dev       : toolchain + safefilter[dev,bench] installed editable at /ws/safefilter
 #
 # Build:  make docker-build            (core, BASE=ubuntu:24.04)
 #         make docker-build-ros        (BASE=ros:jazzy-ros-base, used from M11 on)
@@ -65,7 +65,8 @@ RUN if [ "${BASE}" = "ros:jazzy-ros-base" ]; then \
 WORKDIR /ws/safefilter
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
-RUN uv pip install --no-cache -e ".[dev]"
+# Racing benchmarks need Gymnasium, but pure pursuit does not need the SAC stack.
+RUN uv pip install --no-cache -e ".[dev,bench]" 'gymnasium>=1.0'
 
 # Run as non-root. The Makefile passes --user $(id -u):$(id -g) so files written to the
 # bind mount stay owned by the caller (uid 1000 locally, 1001 on GitHub runners). The venv

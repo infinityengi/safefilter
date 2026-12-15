@@ -1,8 +1,10 @@
 """Run paired-seed racing episodes and write reproducible benchmark artifacts."""
 
+import json
 import logging
 import math
 import random
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -12,6 +14,7 @@ from drivers import PurePursuitDriver, SacDriver
 from hydra.utils import to_absolute_path
 from numpy.typing import NDArray
 from omegaconf import DictConfig, OmegaConf
+from scipy.linalg import solve_discrete_are
 
 from safefilter import FilterConfig, FilterResult, RunManifest, SafetyFilter
 from safefilter.backup import CentrelineBrake
@@ -23,7 +26,9 @@ from safefilter.models import FrenetBicycle, Track
 from safefilter.sim.racing_env import DynamicFialaVehicleEnv
 from safefilter.sim.sensors import DelayFIFO
 from safefilter.solvers import AcadosRacingBackend, CasadiRacingBackend
-from safefilter.types import FloatArray
+from safefilter.tightening import ConstantSchedule, EnsembleTube, GeometricSchedule
+from safefilter.types import FilterMode, FloatArray, ReasonCode, TighteningModule
+from safefilter.uncertainty import NumpyEnsemble
 from safefilter.wrappers import SafeGymWrapper
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -58,6 +63,51 @@ def _mpc_config(cfg: DictConfig) -> FilterConfig:
         use_estimation_tightening=False,
         use_certainty_constraint=False,
     )
+
+
+def _ancillary_gain(model: FrenetBicycle, dt: float) -> Callable[[float], FloatArray]:
+    speeds = np.array([1.0, 3.0, 5.0, 10.0, 20.0])
+    midpoints = (speeds[1:] + speeds[:-1]) / 2
+    # Use the same physical scales as B3, with LQR designs tabulated at several speeds.
+    q = np.diag(1.0 / np.square([2.0, 0.25, 0.12, 1.0, 1.0, 0.5]))
+    r = np.diag(1.0 / np.square([1000.0, 0.2]))
+    gains = []
+    for speed in speeds:
+        a, b = model.linearize(np.array([0.0, 0.0, 0.0, speed, 0.0, 0.0]), np.zeros(2), dt)
+        p = solve_discrete_are(a, b, q, r)
+        gains.append(-np.linalg.solve(r + b.T @ p @ b, b.T @ p @ a))
+
+    def at_speed(speed: float) -> FloatArray:
+        return gains[int(np.searchsorted(midpoints, speed))]
+
+    return at_speed
+
+
+def _racing_tightening(
+    cfg: DictConfig, model: FrenetBicycle, config: FilterConfig, n_constraints: int
+) -> tuple[FilterConfig, tuple[TighteningModule, ...]]:
+    tightening = cfg.get("tightening")
+    if tightening is None:
+        return config, ()
+    if tightening.kind == "constant":
+        return config, (ConstantSchedule(config.horizon, n_constraints, tightening.epsilon_m),)
+    if tightening.kind == "geometric":
+        return config, (
+            GeometricSchedule(config.horizon, n_constraints, tightening.epsilon_m, tightening.rho),
+        )
+    if tightening.kind == "ensemble":
+        ensemble = NumpyEnsemble(
+            Path(to_absolute_path(tightening.ensemble_path)), n_nodes=config.horizon + 1
+        )
+        tube = EnsembleTube(
+            ensemble,
+            model,
+            config.time_steps,
+            _ancillary_gain(model, config.dt_fine),
+            n_constraints,
+        )
+        return replace(config, use_ensemble_tightening=True, use_certainty_constraint=True), (tube,)
+    raise ValueError(f"unsupported racing tightening: {tightening.kind}")
 
 
 class _OracleRacingEnv(DynamicFialaVehicleEnv):
@@ -146,8 +196,9 @@ def _make_filter(
     if kind not in {"low_speed", "steady_cornering"}:
         raise ValueError(f"unsupported racing terminal kind: {kind}")
     selected = SteadyCorneringTerminalSet(terminal) if kind == "steady_cornering" else terminal
+    config, tightening = _racing_tightening(cfg, model, config, backend_type.margin_count)
     backend = backend_type(model, corridor, selected, lower, upper, config)
-    return SafetyFilter(model, backend, backup, config=config)
+    return SafetyFilter(model, backend, backup, tightening=tightening, config=config)
 
 
 @hydra.main(version_base="1.3", config_path="../configs", config_name="config")
@@ -200,6 +251,9 @@ def main(cfg: DictConfig) -> None:
             {**resolved, "variant": variant, "track_source": track_source},
             {"master": master, "episodes": seeds},
         )
+        steps = solver_failures = nonzero_status_steps = non_nominal_steps = 0
+        margin_min_m = math.inf
+        margin_sum_m = 0.0
         try:
             for index, seed in enumerate(seeds):
                 random.seed(seed)
@@ -225,6 +279,17 @@ def main(cfg: DictConfig) -> None:
                     result = info["filter"]
                     if not isinstance(result, FilterResult):
                         raise TypeError("the racing harness must supply a FilterResult")
+                    margin_m = (
+                        float(np.min(np.max(result.margins, axis=0)))
+                        if result.margins.size
+                        else 0.0
+                    )
+                    steps += 1
+                    margin_min_m = min(margin_m, margin_min_m)
+                    margin_sum_m += margin_m
+                    solver_failures += result.reason is ReasonCode.SOLVER_FAILED
+                    nonzero_status_steps += result.solver_status != 0
+                    non_nominal_steps += result.mode is not FilterMode.NOMINAL
                     frenet = np.asarray(info["frenet_state"], dtype=np.float64)
                     off_track, progress_m = info["off_track"], info["progress_m"]
                     if not isinstance(off_track, bool) or not isinstance(progress_m, float):
@@ -257,6 +322,21 @@ def main(cfg: DictConfig) -> None:
                 )
         finally:
             wrapped.close()
+        summary = json.dumps(
+            {
+                "variant": variant,
+                "episodes": len(seeds),
+                "steps": steps,
+                "margin_min_m": margin_min_m,
+                "margin_mean_m": margin_sum_m / steps,
+                "solver_failures": solver_failures,
+                "nonzero_status_steps": nonzero_status_steps,
+                "non_nominal_steps": non_nominal_steps,
+            },
+            allow_nan=False,
+        )
+        (variant_dir / "smoke_summary.json").write_text(f"{summary}\n", encoding="utf-8")
+        print(f"RUN_MC_SUMMARY {summary}", flush=True)
 
 
 if __name__ == "__main__":

@@ -43,6 +43,8 @@ class FilterConfig:
     passthrough_tol: float = 1e-6
     recover_after_k_solves: int = 3
     max_estimate_age_s: float | None = None
+    certainty_min: float | None = None  # If unset, use the existing certainty_threshold.
+    low_certainty_steps: int = 1
 
     def __post_init__(self) -> None:
         """Validate ranges; raise ``ValueError`` on inconsistent settings."""
@@ -56,6 +58,10 @@ class FilterConfig:
             raise ValueError("deadline_s must be > 0")
         if not 0.0 <= self.certainty_threshold <= 1.0:
             raise ValueError("certainty_threshold must be in [0, 1]")
+        if self.certainty_min is not None and not 0.0 <= self.certainty_min <= 1.0:
+            raise ValueError("certainty_min must be in [0, 1]")
+        if type(self.low_certainty_steps) is not int or self.low_certainty_steps < 1:
+            raise ValueError("low_certainty_steps must be a positive integer")
         if not 0.0 < self.confidence_level < 1.0:
             raise ValueError("confidence_level must be in (0, 1)")
         if self.recover_after_k_solves < 1:

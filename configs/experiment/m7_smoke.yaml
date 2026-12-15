@@ -1,0 +1,13 @@
+defaults:
+  - /filter@_global_.filters.L0: psf_l0
+  - /filter@_global_.filters.L1: psf_l1
+  - /filter@_global_.filters.L2L3: psf_l2l3
+  - _self_
+
+name: m7_smoke
+master_seed: 42
+episodes: 10
+max_steps: 8
+variants: [B2_nominal_psf, L0, L1, L2L3]
+allow_synthetic_track: true
+ensemble_path: runs/ensemble/residual/weights.npz

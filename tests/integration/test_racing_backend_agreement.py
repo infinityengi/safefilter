@@ -203,3 +203,48 @@ def test_racing_backend_agreement(
     assert backend.reason is ReasonCode.NAN_INPUT
     assert np.isnan(states).all()
     assert np.isnan(inputs).all()
+
+
+@pytest.fixture(scope="module")
+def cornering_backends(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[SteadyCorneringTerminalSet, CasadiRacingBackend, AcadosRacingBackend]:
+    config = FilterConfig()
+    terminal = SteadyCorneringTerminalSet(LowSpeedTerminalSet(5.0, 0.25, 0.12, 0.7, 0.08))
+    common = (
+        FrenetBicycle(),
+        TrackCorridor(1.8),
+        terminal,
+        np.array([-3500.0, -0.45]),
+        np.array([3000.0, 0.45]),
+        config,
+    )
+    native = AcadosRacingBackend(*common, build_dir=tmp_path_factory.mktemp("cornering"))
+    return terminal, CasadiRacingBackend(*common), native
+
+
+@pytest.mark.parametrize("margin", [0.0, 0.03])
+@pytest.mark.parametrize("kappa", [-3.7e-6, 0.04, -0.07])
+@pytest.mark.parametrize("proposal", [(0.0, 0.0), (-1500.0, 0.0), (3000.0, 0.0)])
+@pytest.mark.parametrize("v0", [4.25, 4.5, 4.75, 5.0])
+def test_steady_cornering_solves_from_outside_the_ellipsoid(
+    cornering_backends: tuple[SteadyCorneringTerminalSet, CasadiRacingBackend, AcadosRacingBackend],
+    v0: float,
+    proposal: tuple[float, float],
+    kappa: float,
+    margin: float,
+) -> None:
+    terminal, reference, native = cornering_backends
+    x0 = np.array([0.0, 0.0, 0.0, v0, 0.0, 0.0])
+    u_plan = np.array(proposal)
+    params = np.tile([kappa, 6.137, 5.94], (31, 1))
+    margins = np.full((31, 2), margin)
+    first = []
+    for solver in (reference, native):
+        solver.reset_warm_start()
+        status, states, inputs = solver.solve(x0, u_plan, margins, params)
+        assert status == 0, type(solver).__name__
+        assert float(terminal.residual(states[-1], kappa)) <= 1e-8
+        first.append(inputs[0].copy())
+    # A reference component that is exactly zero (steer on a straight) gets a 1e-6 floor.
+    np.testing.assert_allclose(first[1], first[0], rtol=1e-3, atol=1e-6)

@@ -1,0 +1,9 @@
+defaults:
+  - /filter/nominal_psf@_here_
+  - _self_
+
+backend: acados_racing
+tightening:
+  kind: geometric
+  epsilon_m: 0.03333333333333333  # 1 / 30 on the default shooting grid
+  rho: 0.99
