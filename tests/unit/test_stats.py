@@ -1,0 +1,123 @@
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+from scipy.stats import binomtest, wilcoxon
+
+pytestmark = pytest.mark.bench
+
+
+@pytest.fixture(autouse=True)
+def _benchmark_import_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
+
+
+@pytest.mark.parametrize(("k", "n", "alpha"), [(0, 299, 0.05), (7, 23, 0.1), (12, 12, 0.05)])
+def test_clopper_pearson_matches_scipy(k: int, n: int, alpha: float) -> None:
+    from benchmarks.stats import clopper_pearson
+
+    exact = binomtest(k, n).proportion_ci(confidence_level=1 - alpha)
+    assert clopper_pearson(k, n, alpha) == pytest.approx(exact, abs=1e-9, rel=0)
+
+
+def test_zero_violations_headline_uses_one_sided_bound() -> None:
+    from benchmarks.stats import clopper_pearson
+
+    interval = clopper_pearson(0, 299, alternative="less")
+    assert interval[1] < 0.01
+    exact = binomtest(0, 299, alternative="less").proportion_ci()
+    assert interval == pytest.approx(exact, abs=1e-9, rel=0)
+
+
+def test_mcnemar_uses_only_discordant_pairs() -> None:
+    from benchmarks.stats import mcnemar_exact
+
+    a = [True, True, True, True, False, True, False]
+    b = [False, False, False, False, True, True, False]
+    assert mcnemar_exact(a, b) == pytest.approx(binomtest(4, 5).pvalue)
+    assert mcnemar_exact(a, a) == 1
+
+
+def test_wilcoxon_matches_scipy() -> None:
+    from benchmarks.stats import wilcoxon_paired
+
+    a = [13, 12, 6, 8, 15]
+    b = [12, 10, 9, 12, 10]
+    assert wilcoxon_paired(a, b) == pytest.approx(wilcoxon(a, b).pvalue)
+    assert wilcoxon_paired(a, a) == 1
+
+
+def test_holm_caps_and_restores_input_order() -> None:
+    from benchmarks.stats import holm
+
+    assert holm([0.03, 0.01, 0.025, 0.8]) == pytest.approx([0.075, 0.04, 0.075, 0.8])
+
+
+def test_bootstrap_seed_controls_resampling() -> None:
+    from benchmarks.stats import bootstrap_ci
+
+    data = [1, 2, 20, 40]
+    # With one replicate both percentiles must equal the sampled statistic.
+    sample = np.random.default_rng(42).choice(data, size=len(data), replace=True)
+    expected = (np.mean(sample),) * 2
+    assert bootstrap_ci(data, np.mean, n=1, seed=42) == pytest.approx(expected)
+    assert bootstrap_ci(data, np.mean, n=1, seed=42) == bootstrap_ci(data, np.mean, n=1, seed=42)
+
+
+def test_compare_pairs_by_seed_and_retains_failed_and_missing_episodes(tmp_path: Path) -> None:
+    import pandas as pd
+    from benchmarks.stats import compare
+
+    reference = "B2_nominal_psf"
+    frame = pd.DataFrame(
+        [
+            (reference, 10, False, 8),
+            (reference, 20, True, 12),
+            (reference, 30, False, 15),
+            (reference, 40, False, 10),
+            ("other", 40, False, 11),
+            ("other", 20, False, 15),
+            ("other", 10, False, np.nan),
+        ],
+        columns=["variant", "seed", "violated", "lap_time_s"],
+    )
+    frame.to_parquet(tmp_path / "episodes.parquet", index=False)
+    result = compare(tmp_path)
+    assert result == compare(frame)
+    assert result["variants"]["other"]["failed_seeds"] == [10, 30]
+    assert result["variants"]["other"]["adverse_episodes"] == 2
+    assert result["variants"]["other"]["violating_episodes"] == 0
+    comparison = result["comparisons"]["other"]
+    assert comparison["n_pairs"] == 4
+    assert comparison["n_lap_time_pairs"] == 2
+    assert comparison["median_lap_time_delta_s"] == 2
+    assert comparison["variant_only_adverse"] == 2
+    assert comparison["reference_only_adverse"] == 1
+
+    script = Path(__file__).resolve().parents[2] / "benchmarks" / "stats.py"
+    subprocess.run([sys.executable, str(script), str(tmp_path)], check=True)
+    assert json.loads((tmp_path / "stats.json").read_text()) == result
+
+
+def test_compare_reads_current_summary_and_resolves_seeds_from_manifests(tmp_path: Path) -> None:
+    from benchmarks.stats import compare
+
+    episodes = []
+    for variant, seeds in (("reference", [10, 20]), ("other", [20, 10])):
+        (tmp_path / variant).mkdir()
+        for i, seed in enumerate(seeds):
+            episode = f"episode_{i:04d}"
+            episodes.append({"variant": variant, "episode": episode, "violated": seed == 20})
+            (tmp_path / variant / f"{episode}.manifest.json").write_text(
+                json.dumps({"seeds": {"episode": seed}})
+            )
+    (tmp_path / "summary.json").write_text(json.dumps({"episodes": episodes}))
+
+    comparison = compare(tmp_path, reference="reference")["comparisons"]["other"]
+    assert comparison["n_pairs"] == 2
+    assert comparison["mcnemar_pvalue"] == 1
+    assert comparison["n_lap_time_pairs"] == 0
+    assert comparison["wilcoxon_pvalue"] is None

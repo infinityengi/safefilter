@@ -52,6 +52,14 @@ def test_combining_margins_honors_method_and_lateral_cap(sources: FloatArray) ->
     assert np.all((quadrature[:, 0] >= 0) & (minkowski[:, 0] <= 1.7))
 
 
+@given(sources=arrays(np.float64, (3, 3, 2), elements=st.floats(0, 10, width=32)))
+def test_combining_three_sources_orders_uncapped_margins(sources: FloatArray) -> None:
+    quadrature = MarginCombiner((3, 2)).combine(sources)
+    minkowski = MarginCombiner((3, 2), method="minkowski").combine(sources)
+    assert np.all(minkowski >= quadrature - 1e-12)
+    assert np.all(quadrature >= np.max(sources, axis=0))
+
+
 def test_half_space_margin_matches_monte_carlo_quantile(rng: np.random.Generator) -> None:
     tube = CovarianceTube(_A, _B, _K, n_constraints=2, probability=0.95)
     covariance = np.array([[0.6, 0.3], [0.3, 1.2]])
@@ -78,3 +86,58 @@ def test_tube_propagates_injected_noise_and_uses_feedback_for_input_margins() ->
         tube.distance_limits(2.0),
         2.0 - np.sqrt(5.99146454710798 * np.linalg.eigvalsh(expected)[:, -1]),
     )
+
+
+@pytest.mark.parametrize("vary_jitter", [False, True])
+@given(
+    spread=st.floats(0.001, 0.1),
+    increment=st.floats(0.001, 0.1),
+    gradients=_MATRICES,
+)
+def test_latency_margins_increase_with_residual_or_jitter(
+    vary_jitter: bool, spread: float, increment: float, gradients: FloatArray
+) -> None:
+    from safefilter.estimation.latency_tracker import LatencyTracker
+    from safefilter.models.double_integrator import DoubleIntegrator
+    from safefilter.tightening import LatencyTube
+
+    if vary_jitter:
+        # Median quantile keeps residual exactly zero as the spread changes.
+        cases = ((0.5, spread), (0.5, spread + increment))
+    else:
+        # Same samples (same jitter); increasing the quantile increases residual.
+        cases = ((0.5, spread), (1.0, spread))
+    x = _X.copy()
+    x[0, 1] = 2.0
+    rows = np.broadcast_to(gradients, _H.shape)
+    margins = []
+    for quantile, delay_s in cases:
+        tracker = LatencyTracker(2, jitter_quantile=quantile, max_delay_s=1.0)
+        tracker.update(0.0, 0.0)
+        tracker.update(0.0, delay_s)
+        tube = LatencyTube(tracker, DoubleIntegrator(), _A, _B, _K, n_constraints=2)
+        margins.append(tube.margins(x, _U, rows, None))
+
+    low, high = margins
+    assert np.isfinite(margins).all()
+    assert np.all(low >= 0.0)
+    assert np.all(high >= low - 1e-12)
+    assert np.all(high[low > 0] > low[low > 0])
+
+
+@given(delay_s=st.floats(0.001, 0.2), gradients=_MATRICES)
+def test_constant_compensated_delay_has_exactly_zero_latency_margin(
+    delay_s: float, gradients: FloatArray
+) -> None:
+    from safefilter.estimation.latency_tracker import LatencyTracker
+    from safefilter.models.double_integrator import DoubleIntegrator
+    from safefilter.tightening import LatencyTube
+
+    tracker = LatencyTracker(2, max_delay_s=1.0)
+    tracker.update(0.0, delay_s)
+    tracker.update(0.0, delay_s)
+    tube = LatencyTube(tracker, DoubleIntegrator(), _A, _B, _K, n_constraints=2)
+    x = _X.copy()
+    x[0, 1] = 2.0
+    margins = tube.margins(x, _U, np.broadcast_to(gradients, _H.shape), np.eye(2))
+    np.testing.assert_array_equal(margins, np.zeros((3, 2)))

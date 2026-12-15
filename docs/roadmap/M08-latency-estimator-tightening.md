@@ -13,8 +13,8 @@ property tests (margins monotone in delay; zero delay ⇒ zero latency margin).
 
 ## Agent gate
 ```bash
+make bench ARGS='benchmarks/run_mc.py experiment=m8_smoke'   # delay 0–60 ms
 make verify
-uv run --extra bench python benchmarks/run_mc.py experiment=m8_smoke   # delay 0–60 ms
 ```
 
 ## Evidence gate (workstation / CLAIX)

@@ -1,0 +1,46 @@
+defaults:
+  - final_smoke
+  - override /policy@_global_.policy: sac
+  - _self_
+
+name: final
+episodes: 130
+max_steps: 15000
+allow_synthetic_track: false
+# Select one suite with experiment.suite=<key>; null runs the 130-episode core.
+suite: null
+core_suites: [spielberg, hockenheim, shock]
+suites:
+  spielberg:
+    track_csv: data/tracks/Spielberg.csv
+    episodes: 50
+    laps: 2
+    seed_offset: 0
+  hockenheim:
+    track_csv: data/tracks/Hockenheim.csv
+    episodes: 50
+    laps: 2
+    seed_offset: 50
+  shock:
+    track_csv: data/tracks/Spielberg.csv
+    episodes: 30
+    seed_offset: 100
+    shock:
+      gnss_tunnel_s: 2.0
+      # Supply the T3 apex arc length, patch length and wet friction ratio for the local CSV.
+      apex_s_m: null
+      patch_length_m: null
+      friction_ratio: null
+  covariance_misscaling:
+    track_csv: ${experiment.suites.spielberg.track_csv}
+    episodes: ${experiment.suites.spielberg.episodes}
+    laps: ${experiment.suites.spielberg.laps}
+    seed_offset: ${experiment.suites.spielberg.seed_offset}
+    variants: [M_full_quad_cov_half, M_full_quad, M_full_quad_cov_double]
+    filter_configs:
+      M_full_quad_cov_half: M_full_quad
+      M_full_quad_cov_double: M_full_quad
+    covariance_scales:
+      M_full_quad_cov_half: 0.5
+      M_full_quad: 1.0
+      M_full_quad_cov_double: 2.0

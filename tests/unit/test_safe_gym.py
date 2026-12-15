@@ -78,3 +78,71 @@ def test_filtered_and_baseline_steps_share_schema() -> None:
     assert not result.intervened
     assert result.solver_status == -1
     np.testing.assert_allclose(result.u_safe, [2500.0, -0.225])
+
+
+def test_estimation_uses_sim_receipts_and_resets_history() -> None:
+    pytest.importorskip("gymnasium")
+    from safefilter.sim import DynamicFialaVehicleEnv
+    from safefilter.wrappers.safe_gym import RacingEstimation, SafeGymWrapper
+
+    estimates: list[FloatArray] = []
+    covariances: list[FloatArray] = []
+    replay_steps: list[int] = []
+
+    class Stub:
+        def reset(self, x0: FloatArray) -> None:
+            assert x0.shape == (6,)
+
+        def filter(
+            self,
+            x_hat: FloatArray,
+            u_plan: FloatArray,
+            t_meas: float,
+            context: dict[str, object],
+            P_est: FloatArray | None = None,
+        ) -> FilterResult:
+            assert P_est is not None
+            assert 0.0 <= monotonic() - t_meas < 1.0
+            assert np.min(np.linalg.eigvalsh(P_est)) > 0
+            estimates.append(x_hat)
+            covariances.append(P_est.copy())
+            return FilterResult(
+                u_plan,
+                FilterMode.NOMINAL,
+                ReasonCode.OK,
+                False,
+                0.0,
+                0,
+                0.0,
+                0.0,
+                1.0,
+                np.empty((0, 6)),
+                np.empty((0, 2)),
+            )
+
+    estimation = RacingEstimation()
+    estimation.set_replay = lambda _state, jacobians: replay_steps.append(len(jacobians))
+    wrapped = SafeGymWrapper(
+        DynamicFialaVehicleEnv(), estimation=estimation, estimated_filter=Stub()
+    )
+    zero_seed, delayed_seed = (
+        int(child.generate_state(1, dtype=np.uint64)[0])
+        for child in np.random.SeedSequence(42).spawn(2)
+    )
+    _, info = wrapped.reset(seed=delayed_seed)
+    assert info["delay_ticks"] == 30
+    action = np.array([0.1, 0.0], dtype=np.float32)
+    for _ in range(7):
+        _, _, _, _, info = wrapped.step(action)
+    assert 0.060 <= estimation.tracker.tau_hat_s <= 0.068
+    assert replay_steps[-1] > 0
+    assert not np.array_equal(estimates[-1], estimates[0])
+    assert not np.array_equal(covariances[-1], covariances[0])
+
+    _, info = wrapped.reset(seed=zero_seed)
+    assert info["delay_ticks"] == 0
+    wrapped.step(action)
+    wrapped.step(action)
+    assert estimation.tracker.tau_hat_s == estimation.tracker.tau_upper_s == 0.0
+    assert replay_steps[-1] == 0
+    np.testing.assert_array_equal(covariances[-2], covariances[0])

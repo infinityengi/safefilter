@@ -43,6 +43,7 @@ One line per decision. Newest at the bottom. When a decision changes the design,
 | D35 | Complete D30: B2 selects `terminal_kind: steady_cornering`; `low_speed` selects the original M4 box. Both racing backends enforce the same hard terminal residual at the **last node's** curvature. | At n = 0.25 m, heading = 0.10 rad, vx = 4 m/s, vy = yaw rate = 0, κ = 0.08/m, the box admits outward motion (ṅ = 4 sin(0.10)). A speed cap alone cannot make this face invariant. | user + agent |
 | D36 | `safefilter:dev` includes the `bench` extra and Gymnasium; benchmark smokes needing acados run through `make bench`. | Use build-time dependencies and the container's Python rather than creating a host-mounted venv at runtime. | agent |
 | D37 | The acados racing backend solves the steady-cornering terminal from outside the ellipsoid by (1) a cold-start guess from the terminal controller's closed-loop rollout and (2) a proximal term on the terminal state, anchored at the current iterate, with metric = ellipsoid Hessian and weight 3e-2. The constraint, tolerances, status codes and supervisor are unchanged. | Measured cause: the Gauss-Newton Hessian has no curvature for the thin ellipsoid, so the cheapest linearized step runs the weakly weighted lateral states (n, heading) to their box bounds and overshoots (g_end 4.8, then 45, 20, 54, ...: a 2-cycle). The proximal term has zero gradient at its anchor, so converged KKT points are those of D35; it only damps steps. | agent |
+| D38 | Seed the latency covariance with `(residual_s² + sigma_jitter²) · (f fᵀ + B_c diag(Δu²) B_cᵀ)`, where `f` and `B_c` are the continuous derivative and input Jacobian at the first shifted stage and `Δu` is the difference from the last applied input. Propagate and project with `CovarianceTube` without process noise. | The state already includes median-delay compensation; only residual delay and jitter contribute to this source, independently of estimator covariance. | planner |
 
 **D35 construction.** Progress `s` is free. At 4 m/s longitudinal speed solve the nominal
 Frenet model for zero rates of `(n, heading, vx, vy, yaw rate)` at `n = 0`. Interpolate
@@ -95,3 +96,11 @@ success, the backend now retries the pinned solve from the converged iterate and
 is admissible, slack-free and terminal-feasible; otherwise the unpinned plan is restored. No
 tolerance, threshold, status code or constraint changed. 72/72 agreement cases and `make verify`
 (335 passed) pass.
+
+**D39 (M8.4a).** Use `1e-6` only for the racing acados RTI equality-residual check, matching
+the numerical value of the QP stationarity tolerance. At seed `134183728835869882`, step 5,
+the estimated start produced a `5.09e-8 m` equality defect despite an admissible nonlinear
+rollout that met the terminal constraints. The old `1e-8` cutoff rejected the iterate.
+The new cutoff is over three orders of magnitude below that replay's smallest applied
+margin (`1.67e-3 m`). Keep `1e-8` for the input-bound, terminal-box and steady-cornering
+checks; the pinned path, correction budget and status codes are unchanged.

@@ -1,3 +1,6 @@
+import json
+import subprocess
+import sys
 from pathlib import Path
 from time import perf_counter
 
@@ -248,3 +251,42 @@ def test_steady_cornering_solves_from_outside_the_ellipsoid(
         first.append(inputs[0].copy())
     # A reference component that is exactly zero (steer on a straight) gets a 1e-6 floor.
     np.testing.assert_allclose(first[1], first[0], rtol=1e-3, atol=1e-6)
+
+
+@pytest.mark.bench
+def test_rti_accepts_rollout_from_estimated_start(tmp_path: Path) -> None:
+    weights = tmp_path / "weights.npz"
+    arrays = {
+        "input_mean": np.zeros(5),
+        "input_std": np.ones(5),
+        "output_mean": np.zeros(3),
+        "output_std": np.full(3, 0.01),
+        "min_logvar": np.full(3, -8.0),
+        "max_logvar": np.ones(3),
+        "calibration_scale": np.ones(3),
+    }
+    for i, (n_in, n_out) in enumerate(((5, 64), (64, 64), (64, 6))):
+        arrays[f"weight_{i}"] = np.zeros((2, n_in, n_out))
+        arrays[f"bias_{i}"] = np.zeros((2, n_out))
+    arrays["bias_2"][:, 1] = [-0.1, 0.1]
+    np.savez(weights, **arrays)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "benchmarks/run_mc.py",
+            "experiment=m8_smoke",
+            # The failing seed is the second child of the experiment's master seed.
+            "experiment.episodes=2",
+            "experiment.variants=[L2L3]",
+            f"output_root={tmp_path}",
+            f"experiment.ensemble_path={weights}",
+        ],
+        cwd=Path(__file__).resolve().parents[2],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, "\n".join(result.stderr.splitlines()[-20:])
+    summary_path = tmp_path / "m8_smoke" / "L2L3" / "smoke_summary.json"
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    assert summary["nonzero_status_steps"] == 0, summary["first_failure"]

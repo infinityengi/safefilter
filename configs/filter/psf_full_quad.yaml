@@ -1,0 +1,8 @@
+defaults:
+  - /filter/psf_l2l3@_here_
+  - _self_
+
+use_latency_tightening: true
+use_estimation_tightening: true
+combination_mode: quadrature
+covariance_scale: 1.0

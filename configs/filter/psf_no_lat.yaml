@@ -1,0 +1,6 @@
+defaults:
+  - /filter/psf_full_quad@_here_
+  - _self_
+
+use_latency_tightening: false
+covariance_scale: 1.0

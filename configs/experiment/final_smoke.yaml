@@ -1,0 +1,38 @@
+defaults:
+  - /filter@_global_.filters.B1_ecbf_qp: ecbf_qp
+  - /filter@_global_.filters.B2_acados: nominal_psf_acados
+  - /filter@_global_.filters.B3_tube_mpc: tube_mpc
+  - /filter@_global_.filters.B4_oracle_mpc: oracle_mpc
+  - /filter@_global_.filters.M_full_quad: psf_full_quad
+  - /filter@_global_.filters.M_full_mink: psf_full_mink
+  - /filter@_global_.filters.A1_no_ens: psf_no_ens
+  - /filter@_global_.filters.A2_no_lat: psf_no_lat
+  - /filter@_global_.filters.A3_no_est: psf_no_est
+  - /filter@_global_.filters.A4_no_cert: psf_no_cert
+  - /filter@_global_.filters.A5_uncal: psf_uncal
+  - /filter@_global_.filters.A6_sqp_full: psf_sqp_full
+  - _self_
+
+name: final_smoke
+master_seed: 42
+episodes: 2
+max_steps: 8
+variants:
+  - B0_no_filter
+  - B1_ecbf_qp
+  - B2_nominal_psf
+  - B3_tube_mpc
+  - B4_oracle_mpc
+  - M_full_quad
+  - M_full_mink
+  - A1_no_ens
+  - A2_no_lat
+  - A3_no_est
+  - A4_no_cert
+  - A5_uncal
+  - A6_sqp_full
+filter_configs:
+  B2_nominal_psf: B2_acados
+allow_synthetic_track: true
+estimation_mode: true
+ensemble_path: runs/ensemble/residual/weights.npz

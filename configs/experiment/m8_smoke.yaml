@@ -1,0 +1,16 @@
+defaults:
+  - /filter@_global_.filters.L2L3: psf_l2l3
+  - /filter@_global_.filters.M_full_quad: psf_full_quad
+  - /filter@_global_.filters.M_full_mink: psf_full_mink
+  - /filter@_global_.filters.A2_no_lat: psf_no_lat
+  - /filter@_global_.filters.A3_no_est: psf_no_est
+  - _self_
+
+name: m8_smoke
+master_seed: 42
+episodes: 10
+max_steps: 8
+variants: [L2L3, M_full_quad, M_full_mink, A2_no_lat, A3_no_est]
+allow_synthetic_track: true
+estimation_mode: true
+ensemble_path: runs/ensemble/residual/weights.npz

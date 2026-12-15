@@ -27,14 +27,17 @@ class DelayFIFO:
         self._rng = random.Random(seed)
         self._tick = 0
         self._held = initial.copy()
-        self._pending: deque[tuple[int, FloatArray]] = deque()
+        self._pending: deque[tuple[int, int, FloatArray]] = deque()
+        self.receipt_ticks: tuple[int, int] | None = None
 
     def push(self, sample: FloatArray) -> FloatArray:
         """Enqueue a copy and return the latest delivered sample, or the initial value."""
         jitter = self._rng.randint(1, self._jitter) if self._jitter else 0
-        self._pending.append((self._tick + self._delay + jitter, sample.copy()))
+        self._pending.append((self._tick + self._delay + jitter, self._tick, sample.copy()))
+        self.receipt_ticks = None
         while self._pending and self._pending[0][0] <= self._tick:
-            _, self._held = self._pending.popleft()
+            _, stamp, self._held = self._pending.popleft()
+            self.receipt_ticks = stamp, self._tick
         self._tick += 1
         return self._held.copy()
 
@@ -56,6 +59,11 @@ class RacingSensors:
             jitter_ticks=jitter_ticks,
             seed=self._noise.getrandbits(64),
         )
+
+    @property
+    def receipt_ticks(self) -> tuple[int, int] | None:
+        """Return (sample tick, receipt tick) for a new delivery, not a held sample."""
+        return self._delay.receipt_ticks
 
     def sample(self, state: FloatArray, *, position_sigma_m: float = 0.05) -> FloatArray:
         """Return delayed ``[X, Y, heading, v_x, yaw_rate]`` in SI units for state ``(7,)``."""

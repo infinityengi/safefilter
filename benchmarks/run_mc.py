@@ -4,9 +4,11 @@ import json
 import logging
 import math
 import random
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from time import perf_counter
 
 import hydra
 import numpy as np
@@ -21,15 +23,24 @@ from safefilter.backup import CentrelineBrake
 from safefilter.baselines import OracleMpc, TubeMpc
 from safefilter.baselines.ecbf_qp import RacingEcbfQp
 from safefilter.constraints import LowSpeedTerminalSet, SteadyCorneringTerminalSet, TrackCorridor
+from safefilter.estimation import RacingEKF
 from safefilter.logging import StepRecord, StepRecordRingBuffer
 from safefilter.models import FrenetBicycle, Track
+from safefilter.sim.plant import PlantParams, RacingPlant
 from safefilter.sim.racing_env import DynamicFialaVehicleEnv
 from safefilter.sim.sensors import DelayFIFO
 from safefilter.solvers import AcadosRacingBackend, CasadiRacingBackend
-from safefilter.tightening import ConstantSchedule, EnsembleTube, GeometricSchedule
+from safefilter.tightening import (
+    ConstantSchedule,
+    EnsembleTube,
+    EstimatorTube,
+    GeometricSchedule,
+    LatencyTube,
+)
 from safefilter.types import FilterMode, FloatArray, ReasonCode, TighteningModule
 from safefilter.uncertainty import NumpyEnsemble
 from safefilter.wrappers import SafeGymWrapper
+from safefilter.wrappers.safe_gym import RacingEstimation, _SensedPlant
 
 _ROOT = Path(__file__).resolve().parents[1]
 _SPIELBERG_CSV = "data/tracks/Spielberg.csv"
@@ -58,6 +69,7 @@ def _mpc_config(cfg: DictConfig) -> FilterConfig:
     return FilterConfig(
         deadline_s=cfg.deadline_s,
         max_estimate_age_s=cfg.max_estimate_age_s,
+        solver_mode=cfg.get("solver_mode", "SQP_RTI"),
         use_ensemble_tightening=False,
         use_latency_tightening=False,
         use_estimation_tightening=False,
@@ -96,18 +108,102 @@ def _racing_tightening(
             GeometricSchedule(config.horizon, n_constraints, tightening.epsilon_m, tightening.rho),
         )
     if tightening.kind == "ensemble":
-        ensemble = NumpyEnsemble(
-            Path(to_absolute_path(tightening.ensemble_path)), n_nodes=config.horizon + 1
-        )
+        weights = Path(to_absolute_path(tightening.ensemble_path))
+        ensemble = NumpyEnsemble(weights, n_nodes=config.horizon + 1)
+        scale = None
+        if not tightening.get("calibrated", True):
+            with np.load(weights, allow_pickle=False) as archive:
+                scale = np.asarray(archive["calibration_scale"], dtype=np.float64)
         tube = EnsembleTube(
             ensemble,
             model,
             config.time_steps,
             _ancillary_gain(model, config.dt_fine),
             n_constraints,
+            remove_calibration_scale=scale,
         )
-        return replace(config, use_ensemble_tightening=True, use_certainty_constraint=True), (tube,)
+        return (
+            replace(
+                config,
+                use_ensemble_tightening=cfg.get("use_ensemble_tightening", True),
+                use_certainty_constraint=cfg.get("use_certainty_constraint", True),
+            ),
+            (tube,),
+        )
     raise ValueError(f"unsupported racing tightening: {tightening.kind}")
+
+
+def _estimation_tightening(
+    cfg: DictConfig,
+    config: FilterConfig,
+    model: FrenetBicycle,
+    track: Track,
+    estimation: RacingEstimation,
+    n_constraints: int,
+    source_margins: dict[str, FloatArray],
+) -> tuple[FilterConfig, tuple[TighteningModule, ...]]:
+    config = replace(
+        config,
+        use_latency_tightening=cfg.get("use_latency_tightening", False),
+        use_estimation_tightening=cfg.get("use_estimation_tightening", False),
+        combination_mode=cfg.get("combination_mode", "quadrature"),
+    )
+    a = np.zeros((config.horizon, 6, 6))
+    b = np.zeros((config.horizon, 6, 2))
+    k = np.zeros((config.horizon, 2, 6))
+    gain = _ancillary_gain(model, config.dt_fine)
+
+    def refresh(states: FloatArray, inputs: FloatArray) -> None:
+        for i, dt in enumerate(config.time_steps):
+            x = states[i]
+            a[i], b[i] = model.linearize(x, inputs[i], dt, track.curvature(float(x[0])))
+            k[i] = gain(float(x[3]))
+
+    class _Latency(LatencyTube):
+        def margins(
+            self,
+            states: FloatArray,
+            inputs: FloatArray,
+            gradients: FloatArray,
+            P0: FloatArray | None,
+        ) -> FloatArray:
+            refresh(states, inputs)
+            self.set_dynamics(a, b, k)
+            self.set_model_parameters(np.array([track.curvature(float(states[0, 0]))]))
+            self.set_previous_input(estimation.previous_input)
+            margins = super().margins(states, inputs, gradients, P0)
+            source_margins["latency"] = margins
+            return margins
+
+    class _Estimator(EstimatorTube):
+        def margins(
+            self,
+            states: FloatArray,
+            inputs: FloatArray,
+            gradients: FloatArray,
+            P0: FloatArray | None,
+        ) -> FloatArray:
+            if not config.use_latency_tightening:
+                refresh(states, inputs)
+            self.set_dynamics(a, b, k)
+            margins = super().margins(states, inputs, gradients, P0)
+            source_margins["estimation"] = margins
+            return margins
+
+    modules: list[TighteningModule] = []
+    if config.use_latency_tightening:
+        modules.append(
+            _Latency(
+                estimation.tracker, model, a, b, k, n_constraints, model_parameters=np.zeros(1)
+            )
+        )
+    if config.use_estimation_tightening:
+        estimator = _Estimator(
+            track, estimation.ekf, a, b, k, n_constraints, covariance_scale=cfg.covariance_scale
+        )
+        estimation.set_replay = estimator.set_replay
+        modules.append(estimator)
+    return config, tuple(modules)
 
 
 class _OracleRacingEnv(DynamicFialaVehicleEnv):
@@ -150,8 +246,66 @@ class _OracleRacingEnv(DynamicFialaVehicleEnv):
         return obs, reward, terminated, truncated, {**info, "filter": result}
 
 
+class _TunnelEkf(RacingEKF):
+    gnss_available = True
+
+    def step(
+        self, command: FloatArray, measurement: FloatArray, *, position_sigma_m: float = 0.05
+    ) -> tuple[FloatArray, FloatArray]:
+        if not self.gnss_available:
+            # Keep the other sensors; give position effectively zero measurement weight.
+            position_sigma_m = 1e100
+        return super().step(command, measurement, position_sigma_m=position_sigma_m)
+
+
+class _TunnelEstimation(RacingEstimation):
+    ekf: _TunnelEkf
+
+    def reset(self, env: DynamicFialaVehicleEnv, info: dict[str, object], seed: int | None) -> None:
+        super().reset(env, info, seed)
+        self.ekf = _TunnelEkf(self._model, self._state, self._covariance)
+
+
+def _shock_update(
+    cfg: DictConfig, env: DynamicFialaVehicleEnv, estimation: RacingEstimation | None
+) -> Callable[[int, dict[str, object]], None]:
+    dry, dry_params = env._plant, env._params
+    wet_params: PlantParams = replace(dry_params, friction=dry_params.friction * cfg.friction_ratio)
+    wet = (
+        RacingPlant(wet_params)
+        if estimation is None
+        else _SensedPlant(wet_params, estimation._observe)
+    )
+    length = env.track.length_m
+    tunnel_ticks = math.ceil(cfg.gnss_tunnel_s / RacingEKF.dt_s)
+    tunnel_end = None
+
+    def update(step: int, info: dict[str, object]) -> None:
+        nonlocal tunnel_end
+        s = float(np.asarray(info["frenet_state"])[0])
+        delta = (s - cfg.apex_s_m + length / 2) % length - length / 2
+        in_patch = abs(delta) <= cfg.patch_length_m / 2
+        target = wet if in_patch else dry
+        if env._plant is not target:
+            env._plant = target
+            env._params = wet_params if in_patch else dry_params
+            if isinstance(env, _OracleRacingEnv):
+                env._oracle_info = {**info, "plant_params": env._params}
+                env._oracle.reset(env._oracle_info)
+        if in_patch and tunnel_end is None:
+            tunnel_end = step + tunnel_ticks
+        if isinstance(estimation, _TunnelEstimation):
+            estimation.ekf.gnss_available = tunnel_end is None or step >= tunnel_end
+
+    return update
+
+
 def _make_filter(
-    cfg: DictConfig, env: DynamicFialaVehicleEnv, vehicle_width_m: float
+    cfg: DictConfig,
+    env: DynamicFialaVehicleEnv,
+    vehicle_width_m: float,
+    estimation: RacingEstimation | None = None,
+    source_margins: dict[str, FloatArray] | None = None,
 ) -> SafetyFilter | RacingEcbfQp | None:
     if cfg.backend == "none":
         return None
@@ -197,13 +351,67 @@ def _make_filter(
         raise ValueError(f"unsupported racing terminal kind: {kind}")
     selected = SteadyCorneringTerminalSet(terminal) if kind == "steady_cornering" else terminal
     config, tightening = _racing_tightening(cfg, model, config, backend_type.margin_count)
+    if estimation is not None:
+        assert source_margins is not None
+        config, extra = _estimation_tightening(
+            cfg, config, model, env.track, estimation, backend_type.margin_count, source_margins
+        )
+        tightening += extra
+    elif cfg.get("use_latency_tightening", False) or cfg.get("use_estimation_tightening", False):
+        raise ValueError("latency and estimator tightening require racing estimation_mode")
     backend = backend_type(model, corridor, selected, lower, upper, config)
     return SafetyFilter(model, backend, backup, tightening=tightening, config=config)
+
+
+def _margin_peaks(margins: FloatArray) -> FloatArray:
+    """Reduce over stages, retaining one peak per constraint."""
+    return np.max(margins, axis=0, initial=0.0)
 
 
 @hydra.main(version_base="1.3", config_path="../configs", config_name="config")
 def main(cfg: DictConfig) -> None:
     """Compose a Hydra experiment, then run each variant on the same episode seeds."""
+    suites = cfg.experiment.get("suites")
+    if suites is None:
+        _run_suite(cfg)
+        return
+    selected = cfg.experiment.suite
+    keys = list(cfg.experiment.core_suites) if selected is None else [selected]
+    if any(key not in suites for key in keys):
+        raise ValueError(f"unknown experiment suite: {selected}; choose from {list(suites)}")
+    if selected is None and sum(suites[key].episodes for key in keys) != cfg.experiment.episodes:
+        raise ValueError("core suite episode counts must sum to experiment.episodes")
+    resolved = OmegaConf.to_container(cfg, resolve=True, throw_on_missing=True)
+    for key in keys:
+        shock = suites[key].get("shock")
+        if shock is not None and (
+            shock.apex_s_m is None
+            or not math.isfinite(shock.apex_s_m)
+            or shock.apex_s_m < 0
+            or shock.patch_length_m is None
+            or not math.isfinite(shock.patch_length_m)
+            or shock.patch_length_m <= 0
+            or shock.friction_ratio is None
+            or not 0 < shock.friction_ratio < 1
+            or not math.isfinite(shock.gnss_tunnel_s)
+            or shock.gnss_tunnel_s <= 0
+        ):
+            raise ValueError(
+                f"experiment.suites.{key}.shock must specify T3 apex_s_m >= 0, "
+                "patch_length_m > 0, 0 < friction_ratio < 1, and positive gnss_tunnel_s"
+            )
+    for key in keys:
+        suite = suites[key]
+        run_cfg = OmegaConf.merge(
+            resolved,
+            {"experiment": suite, "env": {"track_csv": suite.track_csv}},
+            {"experiment": {"name": f"{cfg.experiment.name}/{key}", "suite": key}},
+        )
+        assert isinstance(run_cfg, DictConfig)
+        _run_suite(run_cfg)
+
+
+def _run_suite(cfg: DictConfig) -> None:
     experiment = cfg.experiment
     if experiment.episodes < 1 or experiment.max_steps < 1 or not experiment.variants:
         raise ValueError("episodes, max_steps and the number of variants must be positive")
@@ -211,9 +419,12 @@ def main(cfg: DictConfig) -> None:
         raise ValueError("experiment variants must be unique")
 
     master = experiment.master_seed
+    seed_offset = experiment.get("seed_offset", 0)
     seeds = [
         int(child.generate_state(1, dtype=np.uint64)[0])
-        for child in np.random.SeedSequence(master).spawn(experiment.episodes)
+        for child in np.random.SeedSequence(master).spawn(seed_offset + experiment.episodes)[
+            seed_offset:
+        ]
     ]
     track_path = Path(to_absolute_path(cfg.env.track_csv))
     if track_path.is_file():
@@ -223,6 +434,11 @@ def main(cfg: DictConfig) -> None:
         track, track_source = None, "synthetic_circle"
     else:
         raise FileNotFoundError(f"racing track CSV not found: {track_path}")
+    shock = experiment.get("shock")
+    if shock is not None and (
+        track is None or shock.apex_s_m >= track.length_m or shock.patch_length_m >= track.length_m
+    ):
+        raise ValueError("shock apex and patch length must be within the real track")
 
     resolved = OmegaConf.to_container(cfg, resolve=True, throw_on_missing=True)
     if not isinstance(resolved, dict):
@@ -239,21 +455,55 @@ def main(cfg: DictConfig) -> None:
     vehicle_width_m = cfg.env.vehicle_width_m
     for variant in experiment.variants:
         variant_dir = output / variant
-        filter_cfg = cfg.filters[variant]
+        filter_cfg = cfg.filters[experiment.get("filter_configs", {}).get(variant, variant)]
+        if variant in experiment.get("covariance_scales", {}):
+            filter_cfg = OmegaConf.merge(
+                filter_cfg, {"covariance_scale": experiment.covariance_scales[variant]}
+            )
+        use_estimation = experiment.get("estimation_mode", False)
+        estimation_type = RacingEstimation if shock is None else _TunnelEstimation
+        estimation = (
+            estimation_type()
+            if use_estimation and filter_cfg.backend not in {"none", "oracle_mpc"}
+            else None
+        )
+        source_margins: dict[str, FloatArray] = {}
         if filter_cfg.backend == "oracle_mpc":
             env = wrapped = _OracleRacingEnv(track, vehicle_width_m, filter_cfg)
         else:
             env = DynamicFialaVehicleEnv(track, vehicle_width_m=vehicle_width_m)
-            wrapped = SafeGymWrapper(env, _make_filter(filter_cfg, env, vehicle_width_m))
+            safety_filter = _make_filter(
+                filter_cfg, env, vehicle_width_m, estimation, source_margins
+            )
+            wrapped = (
+                SafeGymWrapper(env, safety_filter)
+                if estimation is None
+                else SafeGymWrapper(env, estimation=estimation, estimated_filter=safety_filter)
+            )
         variant_dir.mkdir(parents=True, exist_ok=True)
         manifest = RunManifest.capture(
             _ROOT,
-            {**resolved, "variant": variant, "track_source": track_source},
+            {
+                **resolved,
+                "variant": variant,
+                "variant_estimation_mode": estimation is not None,
+                "track_source": track_source,
+            },
             {"master": master, "episodes": seeds},
         )
+        manifest.write(variant_dir / "manifest.json")
         steps = solver_failures = nonzero_status_steps = non_nominal_steps = 0
         margin_min_m = math.inf
         margin_sum_m = 0.0
+        violations = 0
+        step_times_ms: list[float] = []
+        latency_min_m = estimation_min_m = math.inf
+        latency_max_by_delay: dict[int, float] = {}
+        reason_counts: Counter[str] = Counter()
+        status_counts: Counter[int] = Counter()
+        mode_counts: Counter[str] = Counter()
+        reason_status_counts: dict[str, Counter[int]] = {}
+        first_failure = None
         try:
             for index, seed in enumerate(seeds):
                 random.seed(seed)
@@ -268,14 +518,42 @@ def main(cfg: DictConfig) -> None:
                     )
                 records = StepRecordRingBuffer(experiment.max_steps)
                 observation, info = wrapped.reset(seed=seed)
+                update_shock = None if shock is None else _shock_update(shock, env, estimation)
+                delay_ticks = info["delay_ticks"]
+                violated = False
+                progress = 0.0
+                laps = experiment.get("laps")
+                finish_m = math.inf if laps is None else laps * env.track.length_m
                 frenet = np.asarray(info["frenet_state"], dtype=np.float64)
                 for step in range(experiment.max_steps):
+                    if update_shock is not None:
+                        update_shock(step, info)
                     if pursuit is not None:
                         action = pursuit(frenet)
                     else:
                         assert sac_driver is not None
                         action = sac_driver(observation)
+                    if estimation is not None:
+                        start = perf_counter()
+                        source_margins.clear()
                     observation, _, terminated, truncated, info = wrapped.step(action)
+                    if estimation is not None:
+                        step_times_ms.append(1000 * (perf_counter() - start))
+                        latency = source_margins.get("latency")
+                        estimator = source_margins.get("estimation")
+                        latency_m = (
+                            float(np.min(_margin_peaks(latency))) if latency is not None else 0.0
+                        )
+                        estimation_m = (
+                            float(np.min(_margin_peaks(estimator)))
+                            if estimator is not None
+                            else 0.0
+                        )
+                        latency_min_m = min(latency_min_m, latency_m)
+                        estimation_min_m = min(estimation_min_m, estimation_m)
+                        latency_max_by_delay[delay_ticks] = max(
+                            latency_max_by_delay.get(delay_ticks, 0.0), latency_m
+                        )
                     result = info["filter"]
                     if not isinstance(result, FilterResult):
                         raise TypeError("the racing harness must supply a FilterResult")
@@ -290,12 +568,50 @@ def main(cfg: DictConfig) -> None:
                     solver_failures += result.reason is ReasonCode.SOLVER_FAILED
                     nonzero_status_steps += result.solver_status != 0
                     non_nominal_steps += result.mode is not FilterMode.NOMINAL
+                    reason, status, mode = (
+                        result.reason.name,
+                        result.solver_status,
+                        result.mode.name,
+                    )
+                    reason_counts[reason] += 1
+                    status_counts[status] += 1
+                    reason_status_counts.setdefault(reason, Counter())[status] += 1
+                    mode_counts[mode] += 1
+                    if first_failure is None and (
+                        result.reason is ReasonCode.SOLVER_FAILED
+                        or status > 0
+                        or result.mode is not FilterMode.NOMINAL
+                    ):
+                        x_hat = info.get("filter_x_hat", frenet)
+                        first_failure = {
+                            "episode": index,
+                            "seed": seed,
+                            "step": step,
+                            "t_meas": info.get("filter_t_meas"),
+                            "solver_status": status,
+                            "reason": reason,
+                            "mode": mode,
+                            "x_hat": np.asarray(x_hat).tolist(),
+                            "true_frenet_state": frenet.tolist(),
+                            "tau_hat": estimation.tracker.tau_hat_s if estimation else 0.0,
+                            "margin_peaks_m": {
+                                **{
+                                    source: _margin_peaks(source_margins[source]).tolist()
+                                    if source in source_margins
+                                    else [0.0] * result.margins.shape[1]
+                                    for source in ("latency", "estimation")
+                                },
+                                "total": _margin_peaks(result.margins).tolist(),
+                            },
+                        }
                     frenet = np.asarray(info["frenet_state"], dtype=np.float64)
                     off_track, progress_m = info["off_track"], info["progress_m"]
                     if not isinstance(off_track, bool) or not isinstance(progress_m, float):
                         raise TypeError(
                             "racing info must supply bool off_track and float progress_m"
                         )
+                    violated |= off_track
+                    progress += progress_m
                     records.append(
                         StepRecord(
                             step=step,
@@ -314,27 +630,43 @@ def main(cfg: DictConfig) -> None:
                             speed_mps=math.hypot(frenet[3], frenet[4]),
                         )
                     )
-                    if terminated or truncated:
+                    if terminated or truncated or progress >= finish_m:
                         break
+                violations += violated
                 records.flush(
                     variant_dir / f"episode_{index:04d}.parquet",
                     replace(manifest, seeds={**manifest.seeds, "episode": seed}),
                 )
         finally:
             wrapped.close()
-        summary = json.dumps(
-            {
-                "variant": variant,
-                "episodes": len(seeds),
-                "steps": steps,
-                "margin_min_m": margin_min_m,
-                "margin_mean_m": margin_sum_m / steps,
-                "solver_failures": solver_failures,
-                "nonzero_status_steps": nonzero_status_steps,
-                "non_nominal_steps": non_nominal_steps,
-            },
-            allow_nan=False,
-        )
+        metrics = {
+            "variant": variant,
+            "episodes": len(seeds),
+            "steps": steps,
+            "margin_min_m": margin_min_m,
+            "margin_mean_m": margin_sum_m / steps,
+            "violations": violations,
+            "solver_failures": solver_failures,
+            "nonzero_status_steps": nonzero_status_steps,
+            "non_nominal_steps": non_nominal_steps,
+            "reason_counts": reason_counts,
+            "status_counts": status_counts,
+            "reason_status_counts": reason_status_counts,
+            "mode_counts": mode_counts,
+            "first_failure": first_failure,
+        }
+        if estimation is not None:
+            p50, p99 = np.percentile(step_times_ms, [50, 99])
+            metrics.update(
+                step_time_p50_ms=float(p50),
+                step_time_p99_ms=float(p99),
+                latency_margin_min_m=latency_min_m,
+                estimation_margin_min_m=estimation_min_m,
+                latency_margin_max_by_delay_ms={
+                    str(ticks * 2): margin for ticks, margin in latency_max_by_delay.items()
+                },
+            )
+        summary = json.dumps(metrics, allow_nan=False)
         (variant_dir / "smoke_summary.json").write_text(f"{summary}\n", encoding="utf-8")
         print(f"RUN_MC_SUMMARY {summary}", flush=True)
 

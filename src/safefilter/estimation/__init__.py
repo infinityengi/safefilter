@@ -1,10 +1,7 @@
-"""State estimation and delay handling.
+"""State estimation and delay handling."""
 
-Planned modules
----------------
-- delay.py: FIFO input buffer, forward prediction to t_meas + tau, latency quantile tracker (M8)
-"""
-
+from safefilter.estimation.delay import DelayCompensator
 from safefilter.estimation.ekf import RacingEKF
+from safefilter.estimation.latency_tracker import LatencyTracker
 
-__all__ = ["RacingEKF"]
+__all__ = ["DelayCompensator", "LatencyTracker", "RacingEKF"]

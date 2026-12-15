@@ -35,6 +35,7 @@ class AcadosRacingBackend(SolverBackend):
 
     margin_count = 2
     _tol = 1e-8
+    _eq_tol = 1e-6
     # Proximal terminal weight: 1e-2 and 1e-1 solved all 72 outside-start cases, 1e-3 and 1 did not.
     _proximal_weight = 3e-2
 
@@ -303,7 +304,7 @@ class AcadosRacingBackend(SolverBackend):
             if (
                 admissible
                 and self._terminal_ok()
-                and (not self._rti or solver.get_residuals(recompute=True)[1] <= self._tol)
+                and (not self._rti or solver.get_residuals(recompute=True)[1] <= self._eq_tol)
             ):
                 if pin and pinnable:
                     self._pinned(proposal, keep=True)

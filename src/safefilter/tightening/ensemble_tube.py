@@ -25,6 +25,8 @@ class EnsembleTube(CovarianceTube):
     The predictor (normally :class:`NumpyEnsemble`) must be built for N+1 nodes.
     Its terminal feature repeats the last control, for certainty only. ``gain``
     supplies the ancillary (2, 6) feedback gain at the nominal longitudinal speed.
+    Pass ``remove_calibration_scale`` (3,) to undo the predictor's conformal
+    standard-deviation scale for both the tube and the certainty calculation.
     """
 
     name = "ensemble"
@@ -39,6 +41,7 @@ class EnsembleTube(CovarianceTube):
         *,
         probability: float = 0.95,
         enabled: bool = True,
+        remove_calibration_scale: FloatArray | None = None,
     ) -> None:
         if time_steps.ndim != 1 or not np.all(np.isfinite(time_steps) & (time_steps > 0)):
             raise ValueError("time_steps must be a vector of positive finite intervals")
@@ -54,6 +57,15 @@ class EnsembleTube(CovarianceTube):
         self._ensemble, self._model, self._gain = ensemble, model, gain
         self._dt = time_steps.copy()
         self._features = np.zeros((n + 1, 5))
+        self._variance_factor = None
+        if remove_calibration_scale is not None:
+            if remove_calibration_scale.shape != (3,) or not np.all(
+                np.isfinite(remove_calibration_scale) & (remove_calibration_scale > 0)
+            ):
+                raise ValueError("calibration scale must be a positive finite three-vector")
+            self._variance_factor = np.square(np.reciprocal(remove_calibration_scale))
+            if not np.all(np.isfinite(self._variance_factor) & (self._variance_factor > 0)):
+                raise ValueError("inverse variance scale must be positive and finite")
         # The checkpoint owns the member count. Size all workspaces before the first tick.
         means, variances = ensemble.predict(self._features)
         if (
@@ -118,6 +130,8 @@ class EnsembleTube(CovarianceTube):
         np.divide(bar, variances, out=work, where=positive)
         np.mean(work, axis=0, out=temp)
         np.divide(bar, temp, out=bar)
+        if self._variance_factor is not None:
+            np.multiply(bar, self._variance_factor, out=bar)
         np.subtract(means, means[:1], out=work)
         if not work.any():
             return 1.0

@@ -1,0 +1,282 @@
+"""Compare paired benchmark episodes and report empirical statistics."""
+
+import argparse
+import json
+import math
+from collections.abc import Callable
+from dataclasses import dataclass
+from numbers import Integral
+from pathlib import Path
+from typing import Literal, TypedDict
+
+import numpy as np
+import pandas as pd
+from numpy.typing import ArrayLike
+from scipy.stats import beta, binomtest, wilcoxon
+
+from safefilter.types import FloatArray
+
+_Interval = tuple[float, float]
+
+
+def clopper_pearson(
+    k: int,
+    n: int,
+    alpha: float = 0.05,
+    *,
+    alternative: Literal["two-sided", "less", "greater"] = "two-sided",
+) -> _Interval:
+    """Return an exact binomial interval; ``less`` gives a one-sided upper bound."""
+    if not isinstance(k, Integral) or not isinstance(n, Integral) or not 0 <= k <= n or n == 0:
+        raise ValueError("counts must be integers with 0 <= k <= n and n > 0")
+    if not 0 < alpha < 1:
+        raise ValueError("alpha must be between 0 and 1")
+    if alternative not in ("two-sided", "less", "greater"):
+        raise ValueError("alternative must be two-sided, less or greater")
+    tail = alpha / 2 if alternative == "two-sided" else alpha
+    low = float(beta.ppf(tail, k, n - k + 1)) if k and alternative != "less" else 0.0
+    high = float(beta.isf(tail, k + 1, n - k)) if k < n and alternative != "greater" else 1.0
+    return low, high
+
+
+def _paired(a: ArrayLike, b: ArrayLike) -> tuple[np.ndarray, np.ndarray]:
+    x, y = np.asarray(a), np.asarray(b)
+    if x.ndim != 1 or x.shape != y.shape or not x.size:
+        raise ValueError("samples must be nonempty paired vectors of equal length")
+    return x, y
+
+
+def mcnemar_exact(a: ArrayLike, b: ArrayLike) -> float:
+    """Return the two-sided exact McNemar p-value for paired boolean outcomes."""
+    x, y = _paired(a, b)
+    if x.dtype.kind != "b" or y.dtype.kind != "b":
+        raise ValueError("McNemar outcomes must be boolean")
+    discordant = int(np.count_nonzero(x != y))
+    return float(binomtest(int(np.count_nonzero(x & ~y)), discordant).pvalue) if discordant else 1.0
+
+
+def wilcoxon_paired(a: ArrayLike, b: ArrayLike) -> float:
+    """Return the two-sided signed-rank p-value for finite paired observations."""
+    x, y = _paired(a, b)
+    if not np.isfinite(x).all() or not np.isfinite(y).all():
+        raise ValueError("Wilcoxon observations must be finite")
+    return float(wilcoxon(x, y).pvalue) if np.any(x != y) else 1.0
+
+
+def bootstrap_ci(
+    data: ArrayLike,
+    stat: Callable[[FloatArray], float],
+    n: int = 10_000,
+    seed: int = 0,
+    *,
+    alpha: float = 0.05,
+) -> _Interval:
+    """Return the percentile bootstrap interval for a scalar sample statistic (e.g. p99)."""
+    sample = np.asarray(data, dtype=np.float64)
+    if sample.ndim != 1 or not sample.size or not np.isfinite(sample).all():
+        raise ValueError("bootstrap data must be a nonempty finite vector")
+    if not isinstance(n, Integral) or n < 1 or not 0 < alpha < 1:
+        raise ValueError("n must be a positive integer and alpha must be between 0 and 1")
+    rng = np.random.default_rng(seed)
+    estimates = np.fromiter(
+        (stat(rng.choice(sample, size=sample.size, replace=True)) for _ in range(n)),
+        dtype=np.float64,
+        count=n,
+    )
+    if not np.isfinite(estimates).all():
+        raise ValueError("bootstrap statistic must return finite estimates")
+    low, high = np.quantile(estimates, [alpha / 2, 1 - alpha / 2])
+    return float(low), float(high)
+
+
+def holm(pvalues: ArrayLike) -> list[float]:
+    """Return Holm-adjusted p-values in input order."""
+    values = np.asarray(pvalues, dtype=np.float64)
+    if values.ndim != 1 or not np.all((values >= 0) & (values <= 1)):
+        raise ValueError("p-values must be a vector of values in [0, 1]")
+    order = np.argsort(values)
+    adjusted = np.empty_like(values)
+    adjusted[order] = np.minimum(
+        1, np.maximum.accumulate(values[order] * np.arange(len(values), 0, -1))
+    )
+    return adjusted.tolist()
+
+
+@dataclass(frozen=True)
+class _Episode:
+    violated: bool
+    lap_time_s: float | None
+
+
+class _VariantStats(TypedDict):
+    observed_episodes: int
+    violating_episodes: int
+    violation_ci95: list[float]
+    violation_upper95: float
+    failed_seeds: list[int]
+    missing_seeds: list[int]
+    adverse_episodes: int
+    adverse_ci95: list[float]
+    adverse_upper95: float
+
+
+class _Comparison(TypedDict):
+    n_pairs: int
+    variant_only_adverse: int
+    reference_only_adverse: int
+    n_lap_time_pairs: int
+    median_lap_time_delta_s: float | None
+    median_lap_time_delta_ci95_s: list[float] | None
+    mcnemar_pvalue: float
+    mcnemar_pvalue_holm: float
+    wilcoxon_pvalue: float | None
+    wilcoxon_pvalue_holm: float | None
+
+
+class _Report(TypedDict):
+    reference: str
+    lap_times_available: bool
+    variants: dict[str, _VariantStats]
+    comparisons: dict[str, _Comparison]
+
+
+def _read_summary(source: Path) -> pd.DataFrame:
+    if source.is_file():
+        return pd.read_parquet(source)
+    parquet = source / "episodes.parquet"
+    if parquet.is_file():
+        return pd.read_parquet(parquet)
+    with (source / "summary.json").open(encoding="utf-8") as stream:
+        rows = json.load(stream)["episodes"]
+    for row in rows:
+        if "seed" not in row:
+            path = source / row["variant"] / f"{row['episode']}.manifest.json"
+            with path.open(encoding="utf-8") as stream:
+                row["seed"] = json.load(stream)["seeds"]["episode"]
+    return pd.DataFrame.from_records(rows)
+
+
+def _index_episodes(frame: pd.DataFrame) -> dict[str, dict[int, _Episode]]:
+    required = {"variant", "seed", "violated"}
+    if missing := required.difference(frame.columns):
+        raise ValueError(f"episode summary must contain {', '.join(sorted(missing))}")
+    variants: dict[str, dict[int, _Episode]] = {}
+    for row in frame.to_dict(orient="records"):
+        variant, seed, violated = row["variant"], row["seed"], row["violated"]
+        if not isinstance(variant, str) or not variant:
+            raise ValueError("variant must be a nonempty name")
+        if isinstance(seed, bool) or not isinstance(seed, Integral):
+            raise ValueError(f"{variant}: seed must be an integer")
+        if not isinstance(violated, (bool, np.bool_)):
+            raise ValueError(f"{variant} seed {seed}: violated must be boolean")
+        episodes = variants.setdefault(variant, {})
+        if seed in episodes:
+            raise ValueError(f"{variant}: seed {seed} must occur only once")
+        value = row.get("lap_time_s")
+        lap_time = None if pd.isna(value) else float(value)
+        if lap_time is not None and (not math.isfinite(lap_time) or lap_time <= 0):
+            raise ValueError(f"{variant} seed {seed}: lap time must be positive and finite or null")
+        episodes[int(seed)] = _Episode(bool(violated), lap_time)
+    return variants
+
+
+def compare(run_dir: str | Path | pd.DataFrame, reference: str = "B2_nominal_psf") -> _Report:
+    """Compare episode rows from a DataFrame, Parquet file, or run directory.
+
+    A directory supplies ``episodes.parquet`` or the existing ``summary.json`` and
+    episode manifests. Rows use ``variant``, ``seed``, ``violated`` and optional
+    ``lap_time_s``. Missing episodes and null lap times (when reported) count
+    as failures. McNemar tests violation-or-failure across the union of seeds;
+    lap-time statistics are conditional on both runs having a measured time.
+    Violation intervals describe recorded violation labels only; the adverse
+    intervals also account for failures and are the conservative endpoint.
+    Holm adjusts all available paired tests in the report as one family.
+    """
+    frame = run_dir if isinstance(run_dir, pd.DataFrame) else _read_summary(Path(run_dir))
+    variants = _index_episodes(frame)
+    if reference not in variants:
+        raise ValueError(f"episode summary must contain reference variant {reference!r}")
+    seeds = sorted({seed for episodes in variants.values() for seed in episodes})
+    lap_times_available = "lap_time_s" in frame.columns
+    report: _Report = {
+        "reference": reference,
+        "lap_times_available": lap_times_available,
+        "variants": {},
+        "comparisons": {},
+    }
+    adverse: dict[str, list[bool]] = {}
+    for variant, episodes in sorted(variants.items()):
+        missing = [seed for seed in seeds if seed not in episodes]
+        failed = sorted(
+            missing
+            + [seed for seed, e in episodes.items() if lap_times_available and e.lap_time_s is None]
+        )
+        violations = {seed for seed, e in episodes.items() if e.violated}
+        adverse_seeds = violations.union(failed)
+        adverse[variant] = [seed in adverse_seeds for seed in seeds]
+        n_violations, n_observed, n_adverse = len(violations), len(episodes), len(adverse_seeds)
+        report["variants"][variant] = {
+            "observed_episodes": n_observed,
+            "violating_episodes": n_violations,
+            "violation_ci95": list(clopper_pearson(n_violations, n_observed)),
+            "violation_upper95": clopper_pearson(n_violations, n_observed, alternative="less")[1],
+            "failed_seeds": failed,
+            "missing_seeds": missing,
+            "adverse_episodes": n_adverse,
+            "adverse_ci95": list(clopper_pearson(n_adverse, len(seeds))),
+            "adverse_upper95": clopper_pearson(n_adverse, len(seeds), alternative="less")[1],
+        }
+
+    pvalues: list[float] = []
+    tests: list[tuple[_Comparison, Literal["mcnemar_pvalue_holm", "wilcoxon_pvalue_holm"]]] = []
+    baseline = variants[reference]
+    for variant, episodes in sorted(variants.items()):
+        if variant == reference:
+            continue
+        x, y = [], []
+        for seed in sorted(episodes.keys() & baseline.keys()):
+            a, b = episodes[seed].lap_time_s, baseline[seed].lap_time_s
+            if a is not None and b is not None:
+                x.append(a)
+                y.append(b)
+        paired = list(zip(adverse[variant], adverse[reference], strict=True))
+        p_mcnemar = mcnemar_exact(adverse[variant], adverse[reference])
+        p_wilcoxon = wilcoxon_paired(x, y) if x else None
+        deltas = np.asarray(x) - np.asarray(y)
+        comparison: _Comparison = {
+            "n_pairs": len(seeds),
+            "variant_only_adverse": sum(a and not b for a, b in paired),
+            "reference_only_adverse": sum(b and not a for a, b in paired),
+            "n_lap_time_pairs": len(x),
+            "median_lap_time_delta_s": float(np.median(deltas)) if x else None,
+            "median_lap_time_delta_ci95_s": list(bootstrap_ci(deltas, np.median)) if x else None,
+            "mcnemar_pvalue": p_mcnemar,
+            "mcnemar_pvalue_holm": p_mcnemar,
+            "wilcoxon_pvalue": p_wilcoxon,
+            "wilcoxon_pvalue_holm": None,
+        }
+        report["comparisons"][variant] = comparison
+        tests.append((comparison, "mcnemar_pvalue_holm"))
+        pvalues.append(p_mcnemar)
+        if p_wilcoxon is not None:
+            tests.append((comparison, "wilcoxon_pvalue_holm"))
+            pvalues.append(p_wilcoxon)
+    for (comparison, key), pvalue in zip(tests, holm(pvalues), strict=True):
+        comparison[key] = pvalue
+    return report
+
+
+def main() -> None:
+    """Write stats.json next to the input summary."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("run_dir", type=Path, help="Run directory or episode Parquet summary")
+    parser.add_argument("--reference", default="B2_nominal_psf", help="Reference variant")
+    args = parser.parse_args()
+    source: Path = args.run_dir
+    report = compare(source, reference=args.reference)
+    output = source.parent if source.is_file() else source
+    (output / "stats.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+
+
+if __name__ == "__main__":
+    main()
