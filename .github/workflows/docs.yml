@@ -16,12 +16,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.12"
           enable-cache: true
       - run: uv sync --locked --extra docs
-      - run: uv run --extra docs zensical build
+      - run: uv run --no-sync zensical build
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
