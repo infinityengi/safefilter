@@ -5,7 +5,7 @@ defaults:
 seed: 0
 n_transitions: 100000
 n_ood_transitions: 500  # per OOD set, outside n_transitions
-episode_steps: 10000
+episode_steps: 500
 calibration_fraction: 0.2
 track_dir: data/tracks
 output_dir: runs/data

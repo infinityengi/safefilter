@@ -37,6 +37,7 @@ from safefilter.tightening import (
     GeometricSchedule,
     LatencyTube,
 )
+from safefilter.tightening.ensemble_tube import substep_linearize
 from safefilter.types import FilterMode, FloatArray, ReasonCode, TighteningModule
 from safefilter.uncertainty import NumpyEnsemble
 from safefilter.wrappers import SafeGymWrapper
@@ -66,7 +67,12 @@ class _TrackEcbfQp(RacingEcbfQp):
 
 
 def _mpc_config(cfg: DictConfig) -> FilterConfig:
+    defaults = FilterConfig()
     return FilterConfig(
+        horizon=cfg.get("horizon", defaults.horizon),
+        n_fine=cfg.get("n_fine", defaults.n_fine),
+        dt_fine=cfg.get("dt_fine", defaults.dt_fine),
+        dt_coarse=cfg.get("dt_coarse", defaults.dt_coarse),
         deadline_s=cfg.deadline_s,
         max_estimate_age_s=cfg.max_estimate_age_s,
         solver_mode=cfg.get("solver_mode", "SQP_RTI"),
@@ -74,23 +80,38 @@ def _mpc_config(cfg: DictConfig) -> FilterConfig:
         use_latency_tightening=False,
         use_estimation_tightening=False,
         use_certainty_constraint=False,
+        soft_speed_cap_mps=cfg.get("soft_speed_cap_mps", defaults.soft_speed_cap_mps),
     )
 
 
-def _ancillary_gain(model: FrenetBicycle, dt: float) -> Callable[[float], FloatArray]:
+def _ancillary_gain(
+    model: FrenetBicycle, dt_or_steps: float | FloatArray
+) -> Callable[..., FloatArray]:
     speeds = np.array([1.0, 3.0, 5.0, 10.0, 20.0])
     midpoints = (speeds[1:] + speeds[:-1]) / 2
-    # Use the same physical scales as B3, with LQR designs tabulated at several speeds.
+    # Use the same physical scales as B3, with LQR designs tabulated at each speed and dt.
     q = np.diag(1.0 / np.square([2.0, 0.25, 0.12, 1.0, 1.0, 0.5]))
     r = np.diag(1.0 / np.square([1000.0, 0.2]))
-    gains = []
-    for speed in speeds:
-        a, b = model.linearize(np.array([0.0, 0.0, 0.0, speed, 0.0, 0.0]), np.zeros(2), dt)
-        p = solve_discrete_are(a, b, q, r)
-        gains.append(-np.linalg.solve(r + b.T @ p @ b, b.T @ p @ a))
+    dts = (
+        [round(float(dt_or_steps), 6)]
+        if np.ndim(dt_or_steps) == 0
+        else sorted({round(float(dt), 6) for dt in np.asarray(dt_or_steps)})
+    )
+    table: dict[float, list[FloatArray]] = {}
+    for dt in dts:
+        gains = []
+        for speed in speeds:
+            a, b = substep_linearize(
+                model, np.array([0.0, 0.0, 0.0, speed, 0.0, 0.0]), np.zeros(2), dt
+            )
+            p = solve_discrete_are(a, b, q, r)
+            gains.append(-np.linalg.solve(r + b.T @ p @ b, b.T @ p @ a))
+        table[dt] = gains
+    default_dt = dts[0]
 
-    def at_speed(speed: float) -> FloatArray:
-        return gains[int(np.searchsorted(midpoints, speed))]
+    def at_speed(speed: float, dt: float | None = None) -> FloatArray:
+        gains = table[default_dt if dt is None else round(float(dt), 6)]
+        return gains[int(np.searchsorted(midpoints, max(float(speed), 0.0)))]
 
     return at_speed
 
@@ -114,13 +135,16 @@ def _racing_tightening(
         if not tightening.get("calibrated", True):
             with np.load(weights, allow_pickle=False) as archive:
                 scale = np.asarray(archive["calibration_scale"], dtype=np.float64)
+        gain = _ancillary_gain(model, config.time_steps)
         tube = EnsembleTube(
             ensemble,
             model,
             config.time_steps,
-            _ancillary_gain(model, config.dt_fine),
+            gain,
             n_constraints,
             remove_calibration_scale=scale,
+            dt_gain=gain,
+            nominal_linearization=True,
         )
         return (
             replace(
@@ -151,13 +175,20 @@ def _estimation_tightening(
     a = np.zeros((config.horizon, 6, 6))
     b = np.zeros((config.horizon, 6, 2))
     k = np.zeros((config.horizon, 2, 6))
-    gain = _ancillary_gain(model, config.dt_fine)
+    gain = _ancillary_gain(model, config.time_steps)
+    lin_x = np.zeros(6)
+    lin_u = np.zeros(2)
+    lin_scratch = (np.empty((6, 6)), np.empty((6, 6)), np.empty((6, 6)), np.empty((6, 2)))
 
-    def refresh(states: FloatArray, inputs: FloatArray) -> None:
+    def refresh(states: FloatArray) -> None:
         for i, dt in enumerate(config.time_steps):
             x = states[i]
-            a[i], b[i] = model.linearize(x, inputs[i], dt, track.curvature(float(x[0])))
-            k[i] = gain(float(x[3]))
+            speed = max(float(x[3]), 1.0)
+            lin_x[0], lin_x[3] = x[0], speed
+            a[i], b[i] = substep_linearize(
+                model, lin_x, lin_u, float(dt), track.curvature(float(x[0])), scratch=lin_scratch
+            )
+            k[i] = gain(speed, float(dt))
 
     class _Latency(LatencyTube):
         def margins(
@@ -167,7 +198,7 @@ def _estimation_tightening(
             gradients: FloatArray,
             P0: FloatArray | None,
         ) -> FloatArray:
-            refresh(states, inputs)
+            refresh(states)
             self.set_dynamics(a, b, k)
             self.set_model_parameters(np.array([track.curvature(float(states[0, 0]))]))
             self.set_previous_input(estimation.previous_input)
@@ -184,7 +215,7 @@ def _estimation_tightening(
             P0: FloatArray | None,
         ) -> FloatArray:
             if not config.use_latency_tightening:
-                refresh(states, inputs)
+                refresh(states)
             self.set_dynamics(a, b, k)
             margins = super().margins(states, inputs, gradients, P0)
             source_margins["estimation"] = margins
@@ -217,6 +248,7 @@ class _OracleRacingEnv(DynamicFialaVehicleEnv):
             u_lower=np.asarray(cfg.u_lower, dtype=np.float64),
             u_upper=np.asarray(cfg.u_upper, dtype=np.float64),
             config=_mpc_config(cfg),
+            compile_nlp=bool(cfg.get("compile_nlp", False)),
         )
         self._oracle_info: dict[str, object] | None = None
 
@@ -344,6 +376,7 @@ def _make_filter(
             state_scales=cfg.state_scales,
             input_scales=cfg.input_scales,
             config=config,
+            solver_backend=cfg.get("solver_backend", "casadi"),
         )
     backend_type = AcadosRacingBackend if cfg.backend == "acados_racing" else CasadiRacingBackend
     kind = cfg.get("terminal_kind", "low_speed")

@@ -1,6 +1,5 @@
 """Code-generated, stage-parametric Frenet racing PSF."""
 
-from collections.abc import Callable
 from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
@@ -20,8 +19,8 @@ class AcadosRacingBackend(SolverBackend):
     """Solve the D30 racing OCP with runtime curvature and right/left corridor backoffs.
 
     States, physical inputs and slacks borrow storage until the next solve. A
-    projection may need up to five RTI updates after a corridor change. Timing
-    includes all updates, preparation and nonlinear rollout.
+    projection may need up to five warm-start (eight cold-start) RTI updates after a
+    corridor change. Timing includes all updates, preparation and nonlinear rollout.
 
     An invalid initial chart or unsupported terminal curvature is rejected without a solve.
     A rollout that leaves the chart is never evidence of infeasibility: as an
@@ -74,11 +73,14 @@ class AcadosRacingBackend(SolverBackend):
         self._terminal_lo = np.array([-envelope.n_max_m, -envelope.heading_max_rad, 0.0])
         self._terminal_hi = np.array([envelope.n_max_m, envelope.heading_max_rad, envelope.v_t_mps])
         self._half_width = corridor.vehicle_width_m / 2
+        self._speed_cap: float | None = config.soft_speed_cap_mps
         N = config.horizon
         self._states = np.empty((N + 1, model.n_x))
         self._scaled = np.empty((N, model.n_u))
+        self._safe_seed = np.empty_like(self._scaled)
         self._fallback = np.empty_like(self._scaled)
         self._inputs = np.empty_like(self._scaled)
+        self._clipped = np.empty(model.n_u)
         self.slacks = np.empty((N + 1, 2))
         self._p = np.zeros((N + 1, 4))
         self._p[:-1, 3] = config.time_steps
@@ -109,9 +111,10 @@ class AcadosRacingBackend(SolverBackend):
             self._buffer.set_arg(i, a.data)  # type: ignore[call-arg]
         self._buffer.set_res(0, self._states[1:].data)  # type: ignore[call-arg]
         self._buffer.set_res(1, self._chart.data)  # type: ignore[call-arg]
-        self._guess: Callable[[], object] | None = None
         if self._corner is not None:
             self._bind_terminal_guess(rhs, N, config.time_steps)
+        else:
+            self._bind_low_speed_guess(rhs, N, config.time_steps)
 
         native.x, native.u, native.p = ca.vertcat(x, prev), v, p
         native.disc_dyn_expr = ca.vertcat(next_x, v)
@@ -135,8 +138,12 @@ class AcadosRacingBackend(SolverBackend):
         ocp.parameter_values = np.zeros(4)
         cost, bounds, opts = ocp.cost, ocp.constraints, ocp.solver_options
         cost.cost_type_0 = cost.cost_type = cost.cost_type_e = "NONLINEAR_LS"
-        cost.W_0 = 2 * np.diag([1.0] * 2 + [1e-9] * 6)
-        cost.W = 2 * np.diag([1e-3] * 2 + [1e-9] * 6)
+        if self._speed_cap is not None:
+            cost.W_0 = 2 * np.diag([1.0, 500.0] + [1e-9] * 6)
+            cost.W = 2 * np.diag([1e-5, 10.0] + [1e-9] * 6)
+        else:
+            cost.W_0 = 2 * np.diag([1.0] * 2 + [1e-9] * 6)
+            cost.W = 2 * np.diag([1e-3] * 2 + [1e-9] * 6)
         cost.W_e = 2e-9 * np.eye(6)
         if self._corner is not None:
             cost.W_e = np.block(
@@ -145,15 +152,25 @@ class AcadosRacingBackend(SolverBackend):
                     [np.zeros((6, 6)), self._proximal_weight * ellipsoid_hessian],
                 ]
             )
+        elif self._speed_cap is not None:
+            cost.W_e[3, 3] = 2e-2
         self._target = np.zeros(8)
         cost.yref_0 = cost.yref = self._target.copy()
         cost.yref_e = np.zeros(12 if self._corner is not None else 6)
+        if self._speed_cap is not None and self._corner is None:
+            cost.yref_e[3] = min(float(self._terminal_hi[2]), 6.0)
         bounds.x0 = self._augmented.copy()
         bounds.idxbu, bounds.lbu, bounds.ubu = np.arange(2), self._lo, self._hi
+        if self._speed_cap is not None:
+            bounds.idxbx = np.array([3])
+            bounds.lbx = np.array([0.0])
+            bounds.ubx = np.array([self._speed_cap])
+            bounds.idxsbx = np.array([0])
         bounds.idxbx_e = np.arange(1, 4)
         bounds.lbx_e, bounds.ubx_e = self._terminal_lo, self._terminal_hi
         for suffix, n_chart in (("_0", 4), ("", 4), ("_e", 1)):
             n_corner = int(suffix == "_e" and self._corner is not None)
+            has_speed_slack = suffix == "" and self._speed_cap is not None
             setattr(
                 bounds,
                 f"lh{suffix}",
@@ -166,9 +183,16 @@ class AcadosRacingBackend(SolverBackend):
             )
             setattr(bounds, f"idxsh{suffix}", np.arange(2))
             for name in ("zl", "zu"):
-                setattr(cost, name + suffix, np.full(2, 1e4))
+                vec = np.full(2 + int(has_speed_slack), 1e4)
+                if has_speed_slack:
+                    # acados orders stage slack costs as [sbx, sh].
+                    vec[0] = 15.0
+                setattr(cost, name + suffix, vec)
             for name in ("Zl", "Zu"):
-                setattr(cost, name + suffix, np.full(2, 2.0))
+                vec = np.full(2 + int(has_speed_slack), 2.0)
+                if has_speed_slack:
+                    vec[0] = 50.0
+                setattr(cost, name + suffix, vec)
 
         opts.N_horizon, opts.time_steps, opts.tf = N, config.time_steps, config.horizon_s
         opts.cost_scaling = np.ones(N + 1)
@@ -196,6 +220,28 @@ class AcadosRacingBackend(SolverBackend):
         self.solve_time_s = 0.0
         self.reason = ReasonCode.SOLVER_FAILED
 
+    def _compile_guess(
+        self,
+        rhs: ca.Function,
+        horizon: int,
+        steps: FloatArray,
+        x: ca.SX,
+        k: ca.SX,
+        k_end: ca.SX,
+        u: ca.SX,
+    ) -> None:
+        dt = ca.SX.sym("dt")
+        successor = _rk4(lambda state, control: rhs(state, control * self._scale, k), x, u, dt)
+        stage = ca.Function("guess_stage", [x, ca.vertcat(k, k_end, dt)], [successor, u])
+        self._guess_p = np.empty((horizon, 3))
+        self._guess_p[:, 2] = steps
+        self._guess_states = np.empty((horizon, 6))
+        self._guess_buffer, self._guess = stage.mapaccum(horizon).buffer()
+        self._guess_buffer.set_arg(0, self._states[0].data)  # type: ignore[call-arg]
+        self._guess_buffer.set_arg(1, self._guess_p.data)  # type: ignore[call-arg]
+        self._guess_buffer.set_res(0, self._guess_states.data)  # type: ignore[call-arg]
+        self._guess_buffer.set_res(1, self._scaled.data)  # type: ignore[call-arg]
+
     def _bind_terminal_guess(self, rhs: ca.Function, horizon: int, steps: FloatArray) -> None:
         """Bind the closed-loop rollout of the terminal controller used as a cold-start guess.
 
@@ -207,19 +253,37 @@ class AcadosRacingBackend(SolverBackend):
         """
         assert self._corner is not None
         x = ca.SX.sym("x", 6)
-        k, k_end, dt = ca.SX.sym("k"), ca.SX.sym("k_end"), ca.SX.sym("dt")
+        k, k_end = ca.SX.sym("k"), ca.SX.sym("k_end")
         law = self._corner._control(x, k_end) / self._scale
         u = ca.fmax(ca.fmin(law, self._hi), self._lo)
-        successor = _rk4(lambda state, control: rhs(state, control * self._scale, k), x, u, dt)
-        stage = ca.Function("guess_stage", [x, ca.vertcat(k, k_end, dt)], [successor, u])
-        self._guess_p = np.empty((horizon, 3))
-        self._guess_p[:, 2] = steps
-        self._guess_states = np.empty((horizon, 6))
-        self._guess_buffer, self._guess = stage.mapaccum(horizon).buffer()
-        self._guess_buffer.set_arg(0, self._states[0].data)  # type: ignore[call-arg]
-        self._guess_buffer.set_arg(1, self._guess_p.data)  # type: ignore[call-arg]
-        self._guess_buffer.set_res(0, self._guess_states.data)  # type: ignore[call-arg]
-        self._guess_buffer.set_res(1, self._scaled.data)  # type: ignore[call-arg]
+        self._compile_guess(rhs, horizon, steps, x, k, k_end, u)
+
+    def _bind_low_speed_guess(self, rhs: ca.Function, horizon: int, steps: FloatArray) -> None:
+        """Bind a Stanley-centring + speed-braking rollout for low-speed cold starts."""
+        x = ca.SX.sym("x", 6)
+        k, k_end = ca.SX.sym("k"), ca.SX.sym("k_end")
+        steer = ca.atan(2.7 * k) - x[2] - ca.atan(1.5 * x[1] / (ca.fmax(x[3], 0.0) + 0.5))
+        force = ca.if_else(
+            x[3] < 0.2,
+            1000.0 * (0.5 - x[3]),
+            ca.fmin(0.0, -50000.0 * (x[3] - (self._terminal_hi[2] - 0.1))),
+        )
+        u = ca.fmax(ca.fmin(ca.vertcat(force, steer) / self._scale, self._hi), self._lo)
+        self._compile_guess(rhs, horizon, steps, x, k, k_end, u)
+
+    def _load_solver(self, x0: FloatArray) -> None:
+        solver = self._solver
+        solver.set_flat("p", self._p.ravel())
+        solver.cost_set(0, "yref", self._target)
+        self._augmented[:6] = x0
+        self._augmented[6:] = 0
+        solver.set(0, "lbx", self._augmented)
+        solver.set(0, "ubx", self._augmented)
+        for i, v in enumerate(self._scaled):
+            solver.set(i, "x", self._augmented)
+            solver.set(i, "u", v)
+            self._augmented[:6], self._augmented[6:] = self._states[i + 1], v
+        solver.set(len(self._scaled), "x", self._augmented)
 
     def reset_warm_start(self) -> None:
         """Discard the last episode's primal and dual iterates without rebuilding."""
@@ -261,55 +325,60 @@ class AcadosRacingBackend(SolverBackend):
         np.subtract(params[:, 1:], margins, out=self._p[:, 1:3])
         proposal = self._target[:2]
         np.divide(u_plan, self._scale, out=proposal)
-        if self._warm:
-            self._scaled[:-1] = self._scaled[1:]
-        elif self._guess is not None:
-            self._guess_p[:, 0] = params[:-1, 0]
-            self._guess_p[:, 1] = params[-1, 0]
-            self._guess()
+        np.clip(proposal, self._lo, self._hi, out=self._clipped)
+        if self._speed_cap is not None:
+            np.copyto(proposal, self._clipped)
+            pin = True
         else:
-            self._scaled[:] = np.clip(proposal, self._lo, self._hi)
-        np.clip(proposal, self._lo, self._hi, out=self._scaled[0])
-        pinnable = self._seed()
+            pin = bool((self._lo <= proposal).all() and (proposal <= self._hi).all())
         solver = self._solver
-        solver.set_flat("p", self._p.ravel())
-        solver.cost_set(0, "yref", self._target)
-        self._augmented[:6] = x0
-        self._augmented[6:] = 0
-        solver.set(0, "lbx", self._augmented)
-        solver.set(0, "ubx", self._augmented)
-        for i, v in enumerate(self._scaled):
-            solver.set(i, "x", self._augmented)
-            solver.set(i, "u", v)
-            self._augmented[:6], self._augmented[6:] = self._states[i + 1], v
-        solver.set(len(self._scaled), "x", self._augmented)
+        last_status = 2
+        for attempt, use_warm in enumerate((True, False) if self._warm else (False,)):
+            if attempt > 0:
+                solver.reset()
+            if use_warm:
+                self._scaled[:-1] = self._scaled[1:]
+            else:
+                self._guess_p[:, 0] = params[:-1, 0]
+                self._guess_p[:, 1] = params[-1, 0]
+                self._guess()
+            np.copyto(self._safe_seed, self._scaled)
+            np.copyto(self._scaled[0], self._clipped)
+            pinnable = self._seed()
+            self._load_solver(x0)
 
-        # As in the IPOPT reference, preserve a feasible first input exactly.
-        pin = (self._lo <= proposal).all() and (proposal <= self._hi).all()
-        if pinnable and pin:
-            status = self._pinned(proposal)
-            if status == 0:
-                return self._finish(0, start)
-            if status not in (2, 3, 4, 9):
-                return self._finish(status, start)
+            # As in the IPOPT reference, preserve a feasible first input exactly.
+            if pinnable and pin:
+                status = self._pinned(self._clipped)
+                if status == 0:
+                    return self._finish(0, start)
+                if status not in (2, 3, 4, 9):
+                    return self._finish(status, start)
 
-        solver.constraints_set(0, "lbu", self._lo)
-        solver.constraints_set(0, "ubu", self._hi)
-        # A change in the active set can invalidate the RTI linearization.
-        # Bound defect corrections; never promote an inconsistent QP to success.
-        for _ in range(5 if self._rti else 1):
-            status, admissible = self._iterate()
-            if status:
-                return self._finish(status, start)
-            if (
-                admissible
-                and self._terminal_ok()
-                and (not self._rti or solver.get_residuals(recompute=True)[1] <= self._eq_tol)
-            ):
-                if pin and pinnable:
-                    self._pinned(proposal, keep=True)
-                return self._finish(0, start)
-        return self._finish(2, start)
+            # Restore the unpinned safe guess so a large clipped proposal never poisons RTI.
+            np.copyto(self._scaled, self._safe_seed)
+            self._seed()
+            self._load_solver(x0)
+            solver.constraints_set(0, "lbu", self._lo)
+            solver.constraints_set(0, "ubu", self._hi)
+            # A change in the active set can invalidate the RTI linearization.
+            # Bound defect corrections; never promote an inconsistent QP to success.
+            for _ in range((5 if use_warm else 8) if self._rti else 1):
+                status, admissible = self._iterate()
+                if status:
+                    last_status = status
+                    break
+                if (
+                    admissible
+                    and self._terminal_ok()
+                    and (not self._rti or solver.get_residuals(recompute=True)[1] <= self._eq_tol)
+                ):
+                    if pin and pinnable:
+                        self._pinned(self._clipped, keep=True)
+                    return self._finish(0, start)
+            else:
+                last_status = 2
+        return self._finish(last_status, start)
 
     def _pinned(self, proposal: FloatArray, keep: bool = False) -> int:
         """Solve with the first input fixed to the proposal; return 0 on an exact success.
@@ -324,7 +393,15 @@ class AcadosRacingBackend(SolverBackend):
         solver.constraints_set(0, "lbu", proposal)
         solver.constraints_set(0, "ubu", proposal)
         status, admissible = self._iterate()
-        if admissible and self.max_slack <= self._tol and self._terminal_ok():
+        if (
+            admissible
+            and self.max_slack <= self._tol
+            and self._terminal_ok()
+            and (
+                self._speed_cap is None
+                or float(np.max(self._states[1:, 3])) <= self._speed_cap + self._tol
+            )
+        ):
             return 0
         if keep:
             np.copyto(self._scaled, self._fallback)

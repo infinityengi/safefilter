@@ -92,6 +92,7 @@ class SafetyFilter:
         self._modules = tuple(zip(sources, self._sources[1:], strict=True))
         self._combiner = MarginCombiner((N + 1, nc), method=self.config.combination_mode)
         self._racing = model.name == "frenet_bicycle" and nc == 2
+        self._half_width = float(getattr(solver, "_half_width", 0.0))
         self._box = nc == 2 * (nx + nu)
         rows = np.zeros((nc, nx))
         if self._racing:
@@ -214,7 +215,9 @@ class SafetyFilter:
             return base, float("nan")
         combined = self._combiner.combine(self._sources)
         if self._racing and params is not None:
-            np.multiply(params[:, 1:], 0.85, out=self._lateral_cap)
+            np.subtract(params[:, 1:], self._half_width, out=self._lateral_cap)
+            np.maximum(self._lateral_cap, 0.0, out=self._lateral_cap)
+            np.multiply(self._lateral_cap, 0.85, out=self._lateral_cap)
             np.minimum(combined, self._lateral_cap, out=combined)
         return combined, certainty
 

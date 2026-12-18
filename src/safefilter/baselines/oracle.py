@@ -1,7 +1,11 @@
 """Offline racing PSF with privileged Fiala dynamics and exact state feedback."""
 
+import os
+import subprocess
 from collections.abc import Mapping
 from math import atan, pi
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import monotonic
 
 import casadi as ca
@@ -129,6 +133,8 @@ class _OracleBackend:
         lower: FloatArray,
         upper: FloatArray,
         config: FilterConfig,
+        *,
+        compile_nlp: bool = False,
     ) -> None:
         if (
             lower.shape != (2,)
@@ -157,23 +163,41 @@ class _OracleBackend:
         g = ca.vertcat(ca.vec(x[:, 1:] - end), ca.vec(metrics), 1 - x[1, -1] * k[-1])
         objective = ca.sumsqr(v[:, 0] - proposal) + 1e-3 * ca.sumsqr(v[:, 1:] - v[:, :-1])
         objective += 1e-9 * ca.sumsqr(x[1:, :])
+        ipopt_opts: dict[str, bool | int | float | str] = {
+            "print_time": False,
+            "error_on_fail": False,
+            "ipopt.sb": "yes",
+            "ipopt.print_level": 0,
+            "ipopt.tol": 1e-9,
+            "ipopt.constr_viol_tol": 1e-10,
+            "ipopt.acceptable_iter": 0,
+            "ipopt.bound_relax_factor": 0.0,
+            "ipopt.max_iter": 150,
+        }
         solver = ca.nlpsol(
             "oracle_psf",
             "ipopt",
             {"x": z, "p": ca.vertcat(p, proposal, ca.vec(k)), "f": objective, "g": g},
-            {
-                "expand": True,
-                "print_time": False,
-                "error_on_fail": False,
-                "ipopt.sb": "yes",
-                "ipopt.print_level": 0,
-                "ipopt.tol": 1e-9,
-                "ipopt.constr_viol_tol": 1e-10,
-                "ipopt.acceptable_iter": 0,
-                "ipopt.bound_relax_factor": 0.0,
-                "ipopt.max_iter": 150,
-            },
+            {"expand": not compile_nlp, **ipopt_opts},
         )
+        self._compile_dir: TemporaryDirectory[str] | None = None
+        if compile_nlp:
+            self._compile_dir = TemporaryDirectory(prefix="safefilter_oracle_")
+            tmp = Path(self._compile_dir.name)
+            c_path, so_path = tmp / "oracle_psf.c", tmp / "oracle_psf.so"
+            cwd = os.getcwd()
+            try:
+                os.chdir(tmp)
+                solver.generate_dependencies(c_path.name)
+            finally:
+                os.chdir(cwd)
+            subprocess.run(
+                ["gcc", "-fPIC", "-shared", "-O1", str(c_path), "-lm", "-o", str(so_path)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            solver = ca.nlpsol("oracle_psf", "ipopt", str(so_path), ipopt_opts)
         self._lb = np.full(z.numel(), -np.inf)
         self._ub = np.full(z.numel(), np.inf)
         self._guess = np.zeros(z.numel())
@@ -325,11 +349,20 @@ class OracleMpc:
         u_lower: FloatArray,
         u_upper: FloatArray,
         config: FilterConfig | None = None,
+        compile_nlp: bool = False,
     ) -> None:
         self.config = config if config is not None else FilterConfig(deadline_s=120.0)
         self._track = track
         self._model = _OracleModel()
-        backend = _OracleBackend(self._model, corridor, terminal_set, u_lower, u_upper, self.config)
+        backend = _OracleBackend(
+            self._model,
+            corridor,
+            terminal_set,
+            u_lower,
+            u_upper,
+            self.config,
+            compile_nlp=compile_nlp,
+        )
         self._filter = SafetyFilter(
             self._model, backend, lambda x: backup(x[:6]), config=self.config
         )
@@ -368,7 +401,6 @@ class OracleMpc:
 
     def filter(self, info: Mapping[str, object], u_plan: FloatArray) -> FilterResult:
         """Filter the command using this tick's privileged environment info."""
-        now = monotonic()
         params = info.get("plant_params")
         if not isinstance(params, PlantParams) or params != self._episode:
             raise ValueError("oracle must be reset with the current episode's plant parameters")
@@ -378,4 +410,4 @@ class OracleMpc:
             for i, dt in enumerate(self._stage_times):
                 position = float(s + vx * dt)
                 self._preview[i] = self._track.curvature(position), *self._track.widths(position)
-        return self._filter.filter(self._state, u_plan, now, context=self._context)
+        return self._filter.filter(self._state, u_plan, monotonic(), context=self._context)

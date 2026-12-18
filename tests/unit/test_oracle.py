@@ -1,3 +1,4 @@
+import shutil
 from dataclasses import astuple
 from pathlib import Path
 
@@ -140,3 +141,36 @@ def test_ten_overspeed_episodes_stay_inside_true_plant_corridor(
                 x = np.asarray(info["frenet_state"], dtype=np.float64)
                 assert corridor.contains(x, np.array(track.widths(x[0]))), (seed, tick, x)
         assert interventions > 0, seed
+
+
+def test_compiled_nlp_matches_uncompiled_on_ipopt_step(
+    racing: tuple[Track, TrackCorridor, LowSpeedTerminalSet, OracleMpc],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    if shutil.which("gcc") is None:
+        pytest.skip("gcc required for CasADi NLP compilation")
+    track, corridor, terminal, _ = racing
+    monkeypatch.chdir(tmp_path)
+    args = (track, corridor, terminal, CentrelineBrake(track.curvature, 3500, 0.45))
+    kwargs = {
+        "u_lower": np.array([-3500, -0.45]),
+        "u_upper": np.array([3000, 0.45]),
+        "config": FilterConfig(horizon=1, n_fine=1, deadline_s=120.0),
+    }
+    uncompiled = OracleMpc(*args, **kwargs, compile_nlp=False)
+    compiled = OracleMpc(*args, **kwargs, compile_nlp=True)
+    x = np.array([*track.frenet_to_cartesian(3, 0, 0), terminal.v_t_mps, 0, 0, 0])
+    info = _info(track, x, PlantParams())
+    proposal = np.array([2000.0, 0.0])
+    uncompiled.reset(info)
+    compiled.reset(info)
+    expected = uncompiled.filter(info, proposal)
+    actual = compiled.filter(info, proposal)
+    assert actual.mode is expected.mode is FilterMode.NOMINAL
+    assert actual.intervened
+    np.testing.assert_allclose(actual.u_safe, expected.u_safe, atol=1e-7, rtol=0)
+    np.testing.assert_allclose(
+        actual.predicted_states, expected.predicted_states, atol=1e-7, rtol=0
+    )
+    assert list(tmp_path.iterdir()) == []

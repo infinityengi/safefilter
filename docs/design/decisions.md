@@ -110,3 +110,57 @@ for racing full SQP (A6). At 5, `final_smoke` returned MAXITER on 3 of 16 steps,
 starting at episode 0, step 6. Allow more iterations to meet the same convergence
 criteria; do not accept MAXITER as success. The QP settings, warm start, tolerances
 and RTI iteration budgets are unchanged. The larger cap is not a timing guarantee.
+
+**D41 (CLAIX probe fixes).** Free `devel` probes (`6637407`, `6637621`) on real
+`Spielberg.csv` with the frozen `seed_1` SAC driver uncovered four bugs hidden by the 8-step
+synthetic-circle smoke tests: (1) `SafetyFilter._tighten` capped racing lateral margins at
+`0.85 * w` instead of `0.85 * max(0, w - half_width)`, leaving negative effective corridor
+widths on Spielberg bends; (2) `run_mc.py` and `EnsembleTube` used `dt_fine = 0.02` LQR
+gains on `dt_coarse` stages and linearized at saturated tyre steer (`|δ| = 0.41 rad`),
+producing `ρ(A+BK) = 1.13` and multi-kilometre covariance tubes, while coarse
+stages (`dt > 0.02 s`) require `<= 0.02 s` sub-stepped ZOH linearization (`A_1^m`,
+`Σ A_1^j B_1`) to eliminate low-speed (`v_x < 4.2 m/s`) explicit-RK4 stiffness instability
+(`ρ(A+BK) <= 0.995` everywhere); (3) `AcadosRacingBackend` overwrote stage 0 of the cold-start seed with clipped `u_plan`
+before unpinned RTI solves, lacked warm-to-cold fallback and a `LowSpeedTerminalSet`
+cold-start rollout, and stopped cold starts after 5 RTI updates (`_eq_tol = 1e-6` from D39
+is preserved, with up to 8 RTI updates on cold starts and 5 when warm); (4) `nominal_psf.yaml`
+had `horizon_s = 1.20 s`, `kappa_max = 0.08` (rejecting Spielberg T3 `0.1526` and
+Hockenheim `0.0943`), and `SteadyCorneringTerminalSet` (`v ≈ 4 m/s`), causing standstill
+deadlocks, while `-3500 N` rear braking saturated the rear friction circle at `μ = 0.65–0.67`
+and equal `[1, 1]` stage-0 weights drove induced-drag steer-braking near the hard terminal
+ceiling. Switch `nominal_psf.yaml` to `low_speed` (`v_t = 6.5 m/s`, `n_max = 0.50 m`,
+`heading_max = 0.35 rad`, `kappa_max = 0.16`, `u_lower[0] = -2500 N`, `u_upper[0] = 3000 N`,
+`n_fine = 10`, `dt_coarse = 0.08` for `1.80 s` horizon) with `soft_speed_cap_mps = 9.2`,
+three-tier weighting (corridor slack `1e4 >>` steer `[500, 10] >>` speed slack `[15, 50] >>`
+force `[1, 1e-5]`), light terminal speed target (`W_e[3,3] = 2e-2`, `yref_e[3] = min(v_t, 6.0)`)
+so coarse stages do not needlessly brake below `4.2 m/s`, and clipped stage-0 target in both
+racing backends, keep `SteadyCorneringTerminalSet` at D35's verified `0.08/m` design, and set M6
+`episode_steps = 500` with `beta = 0.5` (β-NLL) to prevent variance collapse and `43×`
+calibration inflation.
+
+**D42 (B3 acados backend and lossless C-compiled B4 oracle).** CLAIX full-sweep runs
+(`6647518` `sf-shock`, `6656130` `sf-sp`) timed `B3_tube_mpc` (`CasadiRacingBackend`,
+interpreted IPOPT) at ~74–91 min/episode and `B4_oracle_mpc` (uncompiled CasADi/IPOPT) at
+~78–200+ min/episode, exceeding the 8 h block wall limit for 10-episode blocks. Add
+`solver_backend: "casadi" | "acados_racing"` to `TubeMpc` (`configs/filter/tube_mpc_acados.yaml`,
+used in `final_smoke.yaml` / `final.yaml`; `baselines_smoke.yaml` stays on `casadi` for host
+CI without acados), removing the solver confound against `B2_nominal_psf` and `M_full_quad`.
+Add lossless CasADi C-compilation (`compile_nlp: bool = False`, generating with
+`expand=False` to produce a 2.89 MB C file and compiling `oracle_psf.c` with
+`gcc -fPIC -shared -O1` in ~25 s at ~1.24 GiB peak RSS—fitting `c23ms`'s 2540 MiB/CPU
+limit and delivering a ~3× IPOPT speedup while preserving identical Fiala dynamics and
+IPOPT tolerances) to `OracleMpc` (`configs/filter/oracle_mpc_compiled.yaml`, used in
+`final.yaml`).
+
+**D43 (Overdamped CentrelineBrake standstill fix).** Pre-D43 CLAIX full-sweep logs
+(`runs/claix_pre_d43_summaries/`) showed `8/8` Spielberg `M_full_quad`, `3/3` Hockenheim
+`M_full_quad`, and `24/30` shock `M_full_quad` violations were reverse-coast drift at
+`0.10–0.22 m/s` after `STOP`/`TERMINAL` bang-bang braking overshot `vx = 0` through the
+`20–60 ms` `DelayFIFO` (with `0/50` real high-speed violations on both Spielberg and
+Hockenheim). `CentrelineBrake.__call__` previously returned `[0, 0]` for `vx <= 0`, leaving
+a zero-drag plant coasting backwards until corridor exit. Replace bang-bang cut-off with
+overdamped bidirectional velocity damping (`_BRAKE_GAIN_N_PER_MPS = 5000.0`,
+`_STOP_SPEED_EPS = 1e-3`): full `-brake_force_n` is unchanged for `vx >= 0.50 m/s` (at
+2500 N), settles smoothly to `vx = 0` under `<= 60 ms` delay without reverse creep, and
+actively brakes any `vx < 0`. `B0_no_filter`, `B1_ecbf_qp`, `B4_oracle_mpc`, and
+`m8_evidence` are unaffected and retained from pre-D43 runs.

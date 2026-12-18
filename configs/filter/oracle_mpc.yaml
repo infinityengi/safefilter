@@ -1,5 +1,6 @@
 # B4 offline reference: direct 50 Hz actuation, exact state and episode PlantParams.
 backend: oracle_mpc
+compile_nlp: false
 deadline_s: 120.0
 max_estimate_age_s: 120.0
 u_lower: [-3500.0, -0.45]

@@ -9,6 +9,12 @@ import numpy as np
 from safefilter.models.kinematic_bicycle import _FRONT_AXLE_M, _REAR_AXLE_M
 from safefilter.types import FloatArray
 
+_STOP_SPEED_EPS = 1e-3
+# Overdamped velocity-damping gain (1250 kg / 0.25 s): full -brake_force_n for
+# vx >= 0.50 m/s (at 2500 N) or >= 0.70 m/s (at 3500 N), strictly non-oscillatory
+# under <= 60 ms DelayFIFO delay (k_max * d_max = 0.33 < 1/e), and brakes any vx < 0.
+_BRAKE_GAIN_N_PER_MPS = 5000.0
+
 
 @dataclass(frozen=True)
 class CentrelineBrake:
@@ -34,12 +40,15 @@ class CentrelineBrake:
         if x.shape != (6,) or not np.isfinite(x).all():
             raise ValueError("Frenet state must be finite and have shape (6,)")
         s, n, heading_error, vx = x[:4]
-        if vx <= 0:
+        if abs(vx) <= _STOP_SPEED_EPS:
             return np.zeros(2)
+        force = -max(-self.brake_force_n, min(self.brake_force_n, _BRAKE_GAIN_N_PER_MPS * vx))
+        if vx < 0:
+            return np.array([force, 0.0])
         kappa = self.curvature_at(float(s))
         if not isfinite(kappa):
             raise ValueError("track curvature must be finite")
         feedforward = atan((_FRONT_AXLE_M + _REAR_AXLE_M) * kappa)
         steer = feedforward - heading_error - atan(1.5 * n / (vx + 0.5))
         limit = self.steer_limit_rad
-        return np.array([-self.brake_force_n, min(limit, max(-limit, steer))])
+        return np.array([force, min(limit, max(-limit, steer))])

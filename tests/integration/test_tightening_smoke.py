@@ -7,7 +7,7 @@ import pytest
 from safefilter import FilterConfig, SafetyFilter
 from safefilter.constraints import LowSpeedTerminalSet, SteadyCorneringTerminalSet, TrackCorridor
 from safefilter.models import FrenetBicycle
-from safefilter.solvers import AcadosRacingBackend
+from safefilter.solvers import AcadosRacingBackend, CasadiRacingBackend
 from safefilter.tightening import ConstantSchedule, EnsembleTube, GeometricSchedule
 from safefilter.types import FilterMode, TighteningModule
 from safefilter.uncertainty import NumpyEnsemble
@@ -83,3 +83,41 @@ def test_tightening_racing_smoke(tmp_path: Path, variant: str) -> None:
         else:
             assert result.min_certainty == 1.0
         x = model.step(x, result.u_safe, config.dt_fine)
+
+
+def test_acados_low_speed_solves_boundary_speed_with_out_of_bounds_proposal(
+    tmp_path: Path,
+) -> None:
+    config = FilterConfig(
+        horizon=30,
+        n_fine=10,
+        dt_fine=0.02,
+        dt_coarse=0.08,
+        solver_mode="SQP_RTI",
+        soft_speed_cap_mps=9.2,
+    )
+    model = FrenetBicycle()
+    corridor = TrackCorridor(1.8)
+    terminal = LowSpeedTerminalSet(6.5, 0.50, 0.35, mu_min=0.7, kappa_max=0.16)
+    lo, hi = np.array([-2500.0, -0.45]), np.array([3000.0, 0.45])
+    reference = CasadiRacingBackend(model, corridor, terminal, lo, hi, config)
+    solver = AcadosRacingBackend(model, corridor, terminal, lo, hi, config, build_dir=tmp_path)
+    params = np.tile([0.0, 5.5, 5.5], (config.horizon + 1, 1))
+    margins = np.zeros((config.horizon + 1, 2))
+    proposal = np.array([4891.0, 0.412])
+    for vx in (9.2, 10.0):
+        solver.reset_warm_start()
+        x0 = np.array([10.0, 0.1, 0.02, vx, 0.0, 0.0])
+        status, states, inputs = solver.solve(x0, proposal, margins, params)
+        assert status == 0
+        assert np.isfinite(states).all()
+        assert -2500.0 <= inputs[0, 0] <= 3000.0
+        assert -0.45 <= inputs[0, 1] <= 0.45
+        assert abs(float(states[-1, 1])) <= terminal.n_max_m + 1e-7
+        assert abs(float(states[-1, 2])) <= terminal.heading_max_rad + 1e-7
+        assert -1e-7 <= float(states[-1, 3]) <= terminal.v_t_mps + 1e-7
+        if vx == 9.2:
+            reference.reset_warm_start()
+            ref_status, _, ref_u = reference.solve(x0, proposal, margins, params)
+            assert ref_status == 0
+            np.testing.assert_allclose(inputs[0], ref_u[0], rtol=1e-2, atol=1e-3)

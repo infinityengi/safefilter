@@ -1,6 +1,7 @@
 defaults:
   - final_smoke
   - override /policy@_global_.policy: sac
+  - override /filter@_global_.filters.B4_oracle_mpc: oracle_mpc_compiled
   - _self_
 
 name: final
@@ -27,10 +28,10 @@ suites:
     seed_offset: 100
     shock:
       gnss_tunnel_s: 2.0
-      # Supply the T3 apex arc length, patch length and wet friction ratio for the local CSV.
-      apex_s_m: null
-      patch_length_m: null
-      friction_ratio: null
+      # Spielberg.csv T3 (Remus hairpin) apex (R = 6.6 m), 60 m wet patch, wet mu 0.50 / 0.95.
+      apex_s_m: 1399.3
+      patch_length_m: 60.0
+      friction_ratio: 0.5263157894736842
   covariance_misscaling:
     track_csv: ${experiment.suites.spielberg.track_csv}
     episodes: ${experiment.suites.spielberg.episodes}

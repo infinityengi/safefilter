@@ -18,12 +18,15 @@ Load Apptainer according to the cluster's current instructions; no Docker is nee
 
 Run from the checkout root. Set `CLAIX_ACCOUNT`, `CLAIX_PARTITION` and `SAFEFILTER_SIF`
 (an absolute path on the shared filesystem) in your shell. Set a site-appropriate wall
-time and memory allocation via `sbatch` as needed.
+time via `sbatch` as needed, and leave `--mem` unset on `c23ms` for 1:1 CPU billing.
+Multi-suite experiments such as `final` require selecting one suite via
+`experiment.suite=<spielberg|hockenheim|shock|covariance_misscaling>`; keep `MaxSubmit` in
+mind when sizing blocks or submitting suites sequentially.
 
 ```bash
 export SAFEFILTER_SIF
-sweep=(final 10)  # Hydra experiment, episodes per block, then optional Hydra overrides
-n=$(apptainer exec --cleanenv --bind "$PWD:/ws/safefilter" --pwd /ws/safefilter \
+sweep=(final 10 experiment.suite=spielberg)  # Hydra experiment, block size, overrides
+n=$(apptainer exec --cleanenv --no-home --bind "$PWD:/ws/safefilter" --pwd /ws/safefilter \
     "$SAFEFILTER_SIF" /opt/venv/bin/python -m slurm.sweep count "${sweep[@]}") &&
 sbatch --account="${CLAIX_ACCOUNT:?}" --partition="${CLAIX_PARTITION:?}" \
     --array="0-$((n - 1))" slurm/final_array.sbatch "${sweep[@]}"

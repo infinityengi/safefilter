@@ -1,7 +1,9 @@
 """Adapt the serial benchmark to a deterministic variant-by-seed-block array."""
 
 import argparse
+import math
 import re
+import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,9 +13,10 @@ from uuid import NAMESPACE_OID, UUID, uuid4, uuid5
 
 import numpy as np
 from hydra import compose, initialize_config_dir
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 
 _ROOT = Path(__file__).resolve().parents[1]
+_SAFE_NAME = re.compile(r"[A-Za-z0-9_-]+")
 
 
 @dataclass(frozen=True)
@@ -24,12 +27,70 @@ class SeedBlock:
     seeds: tuple[int, ...]
 
 
+def _resolve_suite(cfg: DictConfig) -> tuple[DictConfig, int]:
+    """Select one suite from a multi-suite experiment and validate shock config."""
+    base_name = cfg.experiment.name
+    if not isinstance(base_name, str) or not _SAFE_NAME.fullmatch(base_name):
+        raise ValueError("experiment name must be a safe path component")
+    suites = cfg.experiment.get("suites")
+    if suites is None:
+        seed_offset = cfg.experiment.get("seed_offset", 0)
+        if type(seed_offset) is not int or seed_offset < 0:
+            raise ValueError("seed_offset must be a nonnegative integer")
+        return cfg, seed_offset
+
+    selected = cfg.experiment.get("suite")
+    if (
+        not isinstance(selected, str)
+        or selected not in suites
+        or not _SAFE_NAME.fullmatch(selected)
+    ):
+        raise ValueError(
+            f"multi-suite experiment {base_name!r} requires experiment.suite=<key>; "
+            f"choose from {list(suites)}"
+        )
+    resolved = OmegaConf.to_container(cfg, resolve=True, throw_on_missing=True)
+    assert isinstance(resolved, dict)
+    suite = resolved["experiment"]["suites"][selected]
+    merged = OmegaConf.merge(
+        resolved,
+        {"experiment": suite, "env": {"track_csv": suite["track_csv"]}},
+        {"experiment": {"name": f"{base_name}/{selected}", "suite": selected}},
+    )
+    assert isinstance(merged, DictConfig)
+    shock = merged.experiment.get("shock")
+    if shock is not None and (
+        shock.apex_s_m is None
+        or not math.isfinite(shock.apex_s_m)
+        or shock.apex_s_m < 0
+        or shock.patch_length_m is None
+        or not math.isfinite(shock.patch_length_m)
+        or shock.patch_length_m <= 0
+        or shock.friction_ratio is None
+        or not 0 < shock.friction_ratio < 1
+        or not math.isfinite(shock.gnss_tunnel_s)
+        or shock.gnss_tunnel_s <= 0
+    ):
+        raise ValueError(
+            f"experiment.suites.{selected}.shock must specify T3 apex_s_m >= 0, "
+            "patch_length_m > 0, 0 < friction_ratio < 1, and positive gnss_tunnel_s"
+        )
+    seed_offset = merged.experiment.get("seed_offset", 0)
+    if type(seed_offset) is not int or seed_offset < 0:
+        raise ValueError("seed_offset must be a nonnegative integer")
+    OmegaConf.set_struct(merged, False)
+    del merged.experiment["suites"]
+    merged.experiment.seed_offset = 0
+    return merged, seed_offset
+
+
 def load_sweep(
     experiment: str, block_size: int, overrides: list[str]
 ) -> tuple[DictConfig, list[str], list[SeedBlock]]:
     """Compose the experiment, retaining its variant order for zero-based task IDs."""
     with initialize_config_dir(config_dir=str(_ROOT / "configs"), version_base="1.3"):
         cfg = compose(config_name="config", overrides=[f"experiment={experiment}", *overrides])
+    cfg, seed_offset = _resolve_suite(cfg)
     total = cfg.experiment.episodes
     master = cfg.experiment.master_seed
     variants = list(cfg.experiment.variants)
@@ -37,18 +98,17 @@ def load_sweep(
         raise ValueError("episodes and block size must be positive integers")
     if type(master) is not int or master < 0:
         raise ValueError("master seed must be a nonnegative integer")
-    names = [cfg.experiment.name, *variants]
-    if not all(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_-]+", name) for name in names):
-        raise ValueError("experiment and variant names must be safe path components")
+    if not all(isinstance(name, str) and _SAFE_NAME.fullmatch(name) for name in variants):
+        raise ValueError("experiment variants must be safe path components")
     if not variants or len(set(variants)) != len(variants):
         raise ValueError("experiment variants must be nonempty and unique")
 
     blocks = []
     for index, start in enumerate(range(0, total, block_size)):
         # run_mc takes an integer master, not a seed list or offset.
-        block_master = int(
-            np.random.SeedSequence(master, spawn_key=(index,)).generate_state(1, dtype=np.uint64)[0]
-        )
+        spawn_key = (index,) if seed_offset == 0 else (seed_offset, index)
+        seq = np.random.SeedSequence(master, spawn_key=spawn_key)
+        block_master = int(seq.generate_state(1, dtype=np.uint64)[0])
         children = np.random.SeedSequence(block_master).spawn(min(block_size, total - start))
         seeds = tuple(int(child.generate_state(1, dtype=np.uint64)[0]) for child in children)
         blocks.append(SeedBlock(block_master, seeds))
@@ -85,8 +145,7 @@ def _run(task: str, cfg: DictConfig, variants: list[str], blocks: list[SeedBlock
         run_mc.main(cfg)
 
     (staging / experiment / variant).rename(target)
-    (staging / experiment).rmdir()
-    staging.rmdir()
+    shutil.rmtree(staging)
 
 
 def main() -> None:

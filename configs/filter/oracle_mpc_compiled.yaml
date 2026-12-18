@@ -1,0 +1,5 @@
+defaults:
+  - /filter/oracle_mpc@_here_
+  - _self_
+
+compile_nlp: true

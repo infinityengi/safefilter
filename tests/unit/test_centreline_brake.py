@@ -4,6 +4,7 @@ from safefilter.backup import CentrelineBrake
 from safefilter.config import FilterConfig
 from safefilter.constraints import LowSpeedTerminalSet, TrackCorridor
 from safefilter.models import FrenetBicycle
+from safefilter.sim import DelayFIFO, PlantParams, RacingPlant
 
 
 def test_default_horizon_covers_braking_for_racing_envelope():
@@ -48,3 +49,26 @@ def test_brake_rollouts_from_seeded_terminal_states_stay_inside_corridor(rng):
             if x[3] < 0.1:
                 break
         assert 0 <= x[3] < 0.1
+
+
+def test_brake_actively_stops_reverse_drift():
+    brake = CentrelineBrake(lambda _: 0.0, brake_force_n=2500.0, steer_limit_rad=0.45)
+    force, steer = brake(np.array([0.0, 0.5, 0.1, -0.15, 0.0, 0.0]))
+    assert force > 0
+    assert steer == 0.0
+    np.testing.assert_array_equal(brake(np.array([0.0, 0.5, 0.1, 0.0, 0.0, 0.0])), np.zeros(2))
+
+
+def test_brake_settles_to_standstill_under_60ms_delay_without_reverse_creep():
+    plant = RacingPlant(PlantParams(mass_kg=1062.5, friction=0.65))
+    brake = CentrelineBrake(lambda _: 0.0, brake_force_n=2500.0, steer_limit_rad=0.45)
+    delay = DelayFIFO(np.zeros(2), delay_ticks=30)
+    state = np.array([0.0, 0.0, 0.2, 5.0, 0.0, 0.0, 0.0])
+    min_vx = float(state[3])
+    for _ in range(500):
+        command = brake(state[:6])
+        for _ in range(10):
+            state = plant.step(state, delay.push(command))
+            min_vx = min(min_vx, float(state[3]))
+    assert min_vx >= -0.05
+    assert abs(state[3]) < 1e-2

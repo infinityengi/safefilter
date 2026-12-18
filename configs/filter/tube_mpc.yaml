@@ -1,5 +1,6 @@
 # B3: constant back-off, offline CasADi racing solver (same B2 plant and terminal set).
 backend: tube_mpc
+solver_backend: casadi
 deadline_s: 120.0
 max_estimate_age_s: 120.0
 u_lower: [-3500.0, -0.45]

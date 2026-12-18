@@ -45,6 +45,7 @@ class FilterConfig:
     max_estimate_age_s: float | None = None
     certainty_min: float | None = None  # If unset, use the existing certainty_threshold.
     low_certainty_steps: int = 1
+    soft_speed_cap_mps: float | None = None
 
     def __post_init__(self) -> None:
         """Validate ranges; raise ``ValueError`` on inconsistent settings."""
@@ -70,6 +71,10 @@ class FilterConfig:
             np.isfinite(self.max_estimate_age_s) and self.max_estimate_age_s > 0
         ):
             raise ValueError("max_estimate_age_s must be finite and positive")
+        if self.soft_speed_cap_mps is not None and not (
+            np.isfinite(self.soft_speed_cap_mps) and self.soft_speed_cap_mps > 0
+        ):
+            raise ValueError("soft_speed_cap_mps must be finite and positive")
 
     @property
     def time_steps(self) -> FloatArray:

@@ -41,6 +41,7 @@ class CasadiRacingBackend(SolverBackend):
             raise ValueError("input bounds must be finite ordered [force, steer] pairs")
         self._scale = np.maximum(1.0, np.maximum(np.abs(u_lower), np.abs(u_upper)))
         self._lo, self._hi = u_lower / self._scale, u_upper / self._scale
+        self._speed_cap: float | None = config.soft_speed_cap_mps
         N = config.horizon
         nx, nu = model.n_x, model.n_u
         X = ca.MX.sym("X", nx, N + 1)
@@ -80,10 +81,35 @@ class CasadiRacingBackend(SolverBackend):
             envelope = terminal_set
             corner = ca.MX.zeros(0, 1)
         # Keep the slack residuals last for extraction after a relaxed solve.
-        g = ca.vertcat(ca.vec(X[:, 1:] - predicted), chart, corner, ca.vec(faces - slack))
-        cost = ca.sumsqr(V[:, 0] - proposal) + 1e-3 * ca.sumsqr(V[:, 1:] - V[:, :-1])
-        cost += 1e-9 * ca.sumsqr(X) + 1e4 * ca.sum1(ca.vec(slack)) + ca.sumsqr(slack)
-        z = ca.vertcat(ca.vec(X), ca.vec(V), ca.vec(slack))
+        if self._speed_cap is not None and N > 1:
+            s_vl = ca.MX.sym("s_vl", 1, N - 1)
+            s_vu = ca.MX.sym("s_vu", 1, N - 1)
+            speed_g = ca.vertcat(
+                -ca.vec(X[3, 1:-1]) - ca.vec(s_vl),
+                ca.vec(X[3, 1:-1]) - self._speed_cap - ca.vec(s_vu),
+            )
+            g = ca.vertcat(
+                ca.vec(X[:, 1:] - predicted), chart, corner, speed_g, ca.vec(faces - slack)
+            )
+            cost = (
+                (V[0, 0] - proposal[0]) ** 2
+                + 500.0 * (V[1, 0] - proposal[1]) ** 2
+                + 1e-5 * ca.sumsqr(V[0, 1:] - V[0, :-1])
+                + 10.0 * ca.sumsqr(V[1, 1:] - V[1, :-1])
+                + 1e-9 * ca.sumsqr(X)
+                + 1e4 * ca.sum1(ca.vec(slack))
+                + ca.sumsqr(slack)
+                + 15.0 * (ca.sum1(ca.vec(s_vl)) + ca.sum1(ca.vec(s_vu)))
+                + 25.0 * (ca.sumsqr(s_vl) + ca.sumsqr(s_vu))
+            )
+            if self._corner is None:
+                cost += 1e-2 * (X[3, -1] - min(envelope.v_t_mps, 6.0)) ** 2
+            z = ca.vertcat(ca.vec(X), ca.vec(V), ca.vec(slack), ca.vec(s_vl), ca.vec(s_vu))
+        else:
+            g = ca.vertcat(ca.vec(X[:, 1:] - predicted), chart, corner, ca.vec(faces - slack))
+            cost = ca.sumsqr(V[:, 0] - proposal) + 1e-3 * ca.sumsqr(V[:, 1:] - V[:, :-1])
+            cost += 1e-9 * ca.sumsqr(X) + 1e4 * ca.sum1(ca.vec(slack)) + ca.sumsqr(slack)
+            z = ca.vertcat(ca.vec(X), ca.vec(V), ca.vec(slack))
         solver = ca.nlpsol(
             "racing_psf",
             "ipopt",
@@ -117,7 +143,8 @@ class CasadiRacingBackend(SolverBackend):
         self._x = slice(0, X.numel())
         self._u = slice(X.numel(), X.numel() + V.numel())
         self._u0 = slice(X.numel(), X.numel() + nu)
-        self._s = slice(self._u.stop, None)
+        self._s = slice(self._u.stop, self._u.stop + slack.numel())
+        self._sv = slice(self._s.stop, None)
         self._states = self._result[self._x].reshape(N + 1, nx)
         self._scaled = self._result[self._u].reshape(N, nu)
         self._inputs = np.empty_like(self._scaled)
@@ -126,6 +153,7 @@ class CasadiRacingBackend(SolverBackend):
         self._lb[self._u].reshape(N, nu)[:] = self._lo
         self._ub[self._u].reshape(N, nu)[:] = self._hi
         self._lb[self._s] = 0.0
+        self._lb[self._sv] = 0.0
         self._lb[self._x].reshape(N + 1, nx)[-1, 1:4] = (
             -envelope.n_max_m,
             -envelope.heading_max_rad,
@@ -187,6 +215,11 @@ class CasadiRacingBackend(SolverBackend):
         self._track[:, 0] = params[:, 0]
         np.subtract(params[:, 1:], margins, out=self._track[:, 1:])
         self._p[:2] = u_plan / self._scale
+        if self._speed_cap is not None:
+            np.clip(self._p[:2], self._lo, self._hi, out=self._p[:2])
+            u_target = self._p[:2] * self._scale
+        else:
+            u_target = u_plan
         self._lb[:6] = self._ub[:6] = x0
         guess_x = self._guess[self._x].reshape(self._states.shape)
         guess_u = self._guess[self._u].reshape(self._inputs.shape)
@@ -203,12 +236,13 @@ class CasadiRacingBackend(SolverBackend):
                 guess_u[1:] = guess_u[0]
         guess_x[0] = x0
         self._guess[self._s] = 0.0
+        self._guess[self._sv] = 0.0
 
         # Fixing u0 avoids bias from the rate/state tie-breakers. Do not spend a
         # restoration solve on a first step already known to cross a corridor face.
         hard_possible = self._inside(x0[1], 0)
         if hard_possible and (self._lo <= self._p[:2]).all() and (self._p[:2] <= self._hi).all():
-            successor = self._first_step(x0, u_plan, params[0, 0], self._dt)[0]
+            successor = self._first_step(x0, u_target, params[0, 0], self._dt)[0]
             terminal_possible = (
                 self._corner is None
                 or len(self._inputs) > 1
@@ -217,7 +251,10 @@ class CasadiRacingBackend(SolverBackend):
             if terminal_possible and self._inside(float(successor[1]), 1):
                 self._lb[self._u0] = self._ub[self._u0] = self._p[:2]
                 self._ub[self._s] = 0.0
-                if self._optimize() == 0:
+                if self._optimize() == 0 and (
+                    self._speed_cap is None
+                    or float(np.max(self._states[1:, 3])) <= self._speed_cap + 1e-8
+                ):
                     return self._success()
         self._lb[self._u0], self._ub[self._u0] = self._lo, self._hi
         if hard_possible:

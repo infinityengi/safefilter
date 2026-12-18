@@ -3,7 +3,9 @@
 from collections.abc import Sequence
 from dataclasses import replace
 from math import isfinite, pi
+from pathlib import Path
 from time import monotonic
+from typing import Literal
 
 import numpy as np
 from scipy.linalg import solve_discrete_are, solve_discrete_lyapunov
@@ -12,7 +14,7 @@ from safefilter.config import FilterConfig
 from safefilter.constraints import LowSpeedTerminalSet, TrackCorridor
 from safefilter.filter import SafetyFilter
 from safefilter.models import FrenetBicycle, Track
-from safefilter.solvers import CasadiRacingBackend
+from safefilter.solvers import AcadosRacingBackend, CasadiRacingBackend
 from safefilter.types import BackupController, FilterMode, FilterResult, FloatArray
 
 
@@ -74,6 +76,8 @@ class TubeMpc(SafetyFilter):
         state_scales: Sequence[float] = (2.0, 0.25, 0.12, 1.0, 1.0, 0.5),
         input_scales: Sequence[float] = (1000.0, 0.2),
         config: FilterConfig | None = None,
+        solver_backend: Literal["casadi", "acados_racing"] = "casadi",
+        build_dir: Path | None = None,
     ) -> None:
         config = config if config is not None else FilterConfig()
         if not isfinite(disturbance_bound_m) or disturbance_bound_m < 0:
@@ -97,9 +101,33 @@ class TubeMpc(SafetyFilter):
         self._lower, self._upper = u_lower.copy(), u_upper.copy()
         if (u_lower + bounds[1:] > u_upper - bounds[1:]).any():
             raise ValueError("physical input box must accommodate the LQR feedback reserve")
-        solver = CasadiRacingBackend(
-            model, corridor, terminal_set, u_lower + bounds[1:], u_upper - bounds[1:], config
-        )
+        solver: CasadiRacingBackend | AcadosRacingBackend
+        if solver_backend == "casadi":
+            solver = CasadiRacingBackend(
+                model, corridor, terminal_set, u_lower + bounds[1:], u_upper - bounds[1:], config
+            )
+        elif solver_backend == "acados_racing":
+            if build_dir is None:
+                solver = AcadosRacingBackend(
+                    model,
+                    corridor,
+                    terminal_set,
+                    u_lower + bounds[1:],
+                    u_upper - bounds[1:],
+                    config,
+                )
+            else:
+                solver = AcadosRacingBackend(
+                    model,
+                    corridor,
+                    terminal_set,
+                    u_lower + bounds[1:],
+                    u_upper - bounds[1:],
+                    config,
+                    build_dir=build_dir,
+                )
+        else:
+            raise ValueError(f"unsupported tube MPC solver backend: {solver_backend}")
         # The supervisor plans from z, but emergency braking needs the last finite measurement.
         self._measured = np.zeros(model.n_x)
         super().__init__(model, solver, lambda _: backup(self._measured), config=config)

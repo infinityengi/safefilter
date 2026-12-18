@@ -151,3 +151,29 @@ def test_exact_model_overspeed_episodes_keep_constant_margin_and_stay_inside(
             assert (r.u_safe <= UPPER).all()
             x = MODEL.step(x, r.u_safe, DT, kappa)
             assert CORRIDOR.contains(x, params[1, 1:]), (seed, step, x)
+
+
+@pytest.mark.acados
+def test_acados_racing_backend_solves_and_respects_bounds(tmp_path: Path) -> None:
+    tube = TubeMpc(
+        MODEL,
+        CORRIDOR,
+        TERMINAL,
+        BACKUP,
+        u_lower=LOWER,
+        u_upper=UPPER,
+        disturbance_bound_m=DISTURBANCE_M,
+        lqr_speed_mps=SPEED,
+        min_clearance_m=0.18,
+        config=CONFIG,
+        solver_backend="acados_racing",
+        build_dir=tmp_path,
+    )
+    x = np.array([0.0, 0.0, 0.0, 4.5, 0.0, 0.0])
+    tube.reset(x)
+    r = tube.filter(x, np.array([2500.0, 0.2]), monotonic(), context={"params": _params(0.0)})
+    assert r.mode is FilterMode.NOMINAL
+    assert np.isfinite(r.u_safe).all()
+    assert (r.u_safe >= LOWER).all()
+    assert (r.u_safe <= UPPER).all()
+    assert r.margins[0, 0] > 0

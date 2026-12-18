@@ -1,7 +1,7 @@
 defaults:
   - /filter@_global_.filters.B1_ecbf_qp: ecbf_qp
   - /filter@_global_.filters.B2_acados: nominal_psf_acados
-  - /filter@_global_.filters.B3_tube_mpc: tube_mpc
+  - /filter@_global_.filters.B3_tube_mpc: tube_mpc_acados
   - /filter@_global_.filters.B4_oracle_mpc: oracle_mpc
   - /filter@_global_.filters.M_full_quad: psf_full_quad
   - /filter@_global_.filters.M_full_mink: psf_full_mink

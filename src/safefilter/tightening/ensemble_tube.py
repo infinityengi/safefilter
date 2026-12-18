@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from math import isfinite, sqrt
+from math import ceil, isfinite, sqrt
 from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
@@ -17,6 +17,40 @@ if TYPE_CHECKING:
 
 class _Predictor(Protocol):
     def predict(self, features: FloatArray) -> tuple[FloatArray, FloatArray]: ...
+
+
+def substep_linearize(
+    model: FrenetBicycle,
+    x: FloatArray,
+    u: FloatArray,
+    dt: float,
+    curvature: float | None = None,
+    *,
+    max_substep_s: float = 0.02,
+    scratch: tuple[FloatArray, FloatArray, FloatArray, FloatArray] | None = None,
+) -> tuple[FloatArray, FloatArray]:
+    """Compose <=20 ms RK4 steps under a held input for stable coarse ZOH Jacobians."""
+    m = max(1, ceil(dt / max_substep_s - 1e-9))
+    a1, b1 = model.linearize(x, u, dt / m, curvature)
+    if m == 1:
+        return a1, b1
+    if scratch is None:
+        nx, nu = a1.shape[0], b1.shape[1]
+        a_pow = np.empty((nx, nx))
+        a_tmp = np.empty((nx, nx))
+        sum_a = np.empty((nx, nx))
+        b_out = np.empty((nx, nu))
+    else:
+        a_pow, a_tmp, sum_a, b_out = scratch
+    np.copyto(a_pow, a1)
+    sum_a.fill(0.0)
+    np.fill_diagonal(sum_a, 1.0)
+    for _ in range(m - 1):
+        sum_a += a_pow
+        np.matmul(a_pow, a1, out=a_tmp)
+        np.copyto(a_pow, a_tmp)
+    np.matmul(sum_a, b1, out=b_out)
+    return a_pow, b_out
 
 
 class EnsembleTube(CovarianceTube):
@@ -42,6 +76,8 @@ class EnsembleTube(CovarianceTube):
         probability: float = 0.95,
         enabled: bool = True,
         remove_calibration_scale: FloatArray | None = None,
+        dt_gain: Callable[[float, float], FloatArray] | None = None,
+        nominal_linearization: bool = False,
     ) -> None:
         if time_steps.ndim != 1 or not np.all(np.isfinite(time_steps) & (time_steps > 0)):
             raise ValueError("time_steps must be a vector of positive finite intervals")
@@ -55,6 +91,16 @@ class EnsembleTube(CovarianceTube):
             enabled=enabled,
         )
         self._ensemble, self._model, self._gain = ensemble, model, gain
+        self._dt_gain = dt_gain
+        self._nominal_linearization = nominal_linearization
+        self._lin_x = np.zeros(6)
+        self._lin_u = np.zeros(2)
+        self._lin_scratch = (
+            np.empty((6, 6)),
+            np.empty((6, 6)),
+            np.empty((6, 6)),
+            np.empty((6, 2)),
+        )
         self._dt = time_steps.copy()
         self._features = np.zeros((n + 1, 5))
         self._variance_factor = None
@@ -177,8 +223,22 @@ class EnsembleTube(CovarianceTube):
             for i, dt in enumerate(self._dt):
                 x, u = predicted_states[i], predicted_inputs[i]
                 kappa = None if curvatures is None else float(curvatures[i])
-                a, b = self._model.linearize(x, u, dt, kappa)
-                k = self._gain(float(x[3]))
+                speed = float(x[3])
+                if self._nominal_linearization:
+                    speed = max(speed, 1.0)
+                    self._lin_x[0] = x[0]
+                    self._lin_x[3] = speed
+                    a, b = substep_linearize(
+                        self._model,
+                        self._lin_x,
+                        self._lin_u,
+                        float(dt),
+                        kappa,
+                        scratch=self._lin_scratch,
+                    )
+                else:
+                    a, b = self._model.linearize(x, u, dt, kappa)
+                k = self._gain(speed) if self._dt_gain is None else self._dt_gain(speed, float(dt))
                 self._gains[i] = k
                 np.matmul(b, k, out=self._acl[i])
                 self._acl[i] += a

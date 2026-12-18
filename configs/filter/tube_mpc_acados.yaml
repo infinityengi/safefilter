@@ -1,0 +1,5 @@
+defaults:
+  - /filter/tube_mpc@_here_
+  - _self_
+
+solver_backend: acados_racing
