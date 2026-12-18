@@ -1,5 +1,8 @@
 site_name: safefilter
 site_description: Uncertainty-aware predictive safety filter (acados)
+site_url: https://infinityengi.github.io/safefilter/
+repo_url: https://github.com/infinityengi/safefilter
+repo_name: infinityengi/safefilter
 docs_dir: docs
 site_dir: site
 strict: true
@@ -33,6 +36,7 @@ plugins:
 nav:
   - Home: index.md
   - Getting started: GETTING_STARTED.md
+  - Benchmark results: results.md
   - API reference:
       - Core API: api/core.md
       - Filter components: api/components.md

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "safefilter"
-version = "0.0.1"
+version = "0.1.0"
 description = "Uncertainty-aware predictive safety filter: minimally modify any planner's action so hard constraints hold under model error, latency and state-estimation uncertainty."
 readme = "README.md"
 license = "MIT"

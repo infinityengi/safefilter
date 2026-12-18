@@ -6,4 +6,5 @@ authors:
   - family-names: Sahu
     given-names: Om Prakash
 repository-code: "https://github.com/infinityengi/safefilter"
-version: 0.0.1
+version: 0.1.0
+date-released: 2026-12-18

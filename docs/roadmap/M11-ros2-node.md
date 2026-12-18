@@ -4,7 +4,7 @@
 with watchdogs and a delay injector, in Gazebo Harmonic with TurtleBot3.
 
 **Prerequisites:** M1.
-**Context:** spec §10 (topics, model, watchdog), `ros2_ws/AGENTS.md`.
+**Context:** spec §10 (topics, model, watchdog).
 
 ## Files
 - `ros2_ws/src/safefilter_ros/` (ament_python): `safefilter_node.py`, `delay_injector.py`,

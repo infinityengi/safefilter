@@ -46,8 +46,13 @@ ros2_ws/log/
 .DS_Store
 *:Zone.Identifier
 
-# This repo commits its agent instructions (overrides a global ignore of AGENTS.md).
-!AGENTS.md
-!**/AGENTS.md
 HANDOFF.md
-.agentkit/state/
+.agentkit/
+.claude/
+.github/agents/
+.github/copilot-instructions.md
+.github/hooks/
+.github/lsp.json
+AGENTS.md
+ros2_ws/AGENTS.md
+docs/roadmap/PUBLISH_HANDOFF.md

@@ -5,7 +5,7 @@ box constraints, standstill-style terminal set, pass-through, backup supervisor 
 
 **Prerequisites:** M0.
 **Context:** spec §2 (filter problem), §3 (architecture, API), §8 (backup), §12 (tunable
-defaults), `.claude/skills/acados-ocp`.
+defaults).
 
 ## Files
 - `src/safefilter/models/double_integrator.py` — `DynamicsModel` (CasADi expr + NumPy RK4)
