@@ -11,6 +11,15 @@ from pathlib import Path
 
 _MODES = ("unfiltered", "filtered", "unfiltered-delay", "filtered-delay")
 _ROOT = Path(__file__).resolve().parents[1]
+# Nav2 startup hangs happen before any goal is sent, so the robot never moved.
+_BRINGUP_ERRORS = frozenset(
+    {
+        "Timed out waiting for Nav2",
+        "Timed out waiting for navigator lifecycle state",
+        "Timed out waiting for the navigator to activate",
+    }
+)
+_MAX_BRINGUP_ATTEMPTS = 3
 
 
 def _launch_command(scenario: dict, mode: str, attempt_dir: Path) -> list[str]:
@@ -35,15 +44,21 @@ def _launch_command(scenario: dict, mode: str, attempt_dir: Path) -> list[str]:
 
 
 def _has_completed_manifest(pair_dir: Path) -> bool:
-    """Return whether this pair has a terminal manifest; leave all evidence intact."""
+    """Return whether this pair has a terminal manifest; leave all evidence intact.
+
+    A Nav2 bringup failure is retried until it has happened _MAX_BRINGUP_ATTEMPTS times.
+    """
+    bringup_failures = 0
     for path in pair_dir.rglob("manifest.json"):
         manifest = json.loads(path.read_text(encoding="utf-8"))
         outcome = manifest.get("outcome")
         if outcome not in ("started", "succeeded", "failed"):
             raise ValueError(f"{path}: invalid trial outcome {outcome!r}")
-        if outcome in ("succeeded", "failed"):
+        if outcome == "failed" and manifest.get("error") in _BRINGUP_ERRORS:
+            bringup_failures += 1
+        elif outcome in ("succeeded", "failed"):
             return True
-    return False
+    return bringup_failures >= _MAX_BRINGUP_ATTEMPTS
 
 
 def _next_attempt_dir(pair_dir: Path) -> Path:

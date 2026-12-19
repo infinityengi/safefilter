@@ -46,6 +46,38 @@ def test_sweep_retries_an_interrupted_attempt_without_deleting_it(sweep, tmp_pat
     assert manifest.exists()
 
 
+def _write_attempt(pair: Path, number: int, manifest: dict) -> Path:
+    trial = pair / f"attempt_{number:03d}" / "trial"
+    trial.mkdir(parents=True)
+    path = trial / "manifest.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    return path
+
+
+def test_sweep_retries_a_nav2_bringup_failure_and_keeps_it(sweep, tmp_path: Path) -> None:
+    failed = _write_attempt(
+        tmp_path,
+        1,
+        {"outcome": "failed", "error": "Timed out waiting for the navigator to activate"},
+    )
+    assert not sweep._has_completed_manifest(tmp_path)
+    assert failed.exists()
+
+
+def test_sweep_bringup_retries_are_capped(sweep, tmp_path: Path) -> None:
+    error = {"outcome": "failed", "error": "Timed out waiting for the navigator to activate"}
+    for number in range(1, sweep._MAX_BRINGUP_ATTEMPTS + 1):
+        _write_attempt(tmp_path, number, error)
+    assert sweep._has_completed_manifest(tmp_path)
+
+
+def test_sweep_does_not_retry_a_failure_after_the_goal_was_sent(sweep, tmp_path: Path) -> None:
+    _write_attempt(
+        tmp_path, 1, {"outcome": "failed", "error": "Timed out waiting for navigation result"}
+    )
+    assert sweep._has_completed_manifest(tmp_path)
+
+
 def test_sweep_refuses_to_launch_from_a_dirty_source_tree(sweep, monkeypatch) -> None:
     from types import SimpleNamespace
 
