@@ -12,6 +12,7 @@ from typing import Literal, TypedDict
 
 import numpy as np
 import pandas as pd
+import pyarrow.parquet as pq
 from numpy.typing import ArrayLike
 from scipy.stats import beta, binomtest, wilcoxon
 
@@ -19,8 +20,20 @@ from safefilter.types import FloatArray
 
 if __package__:
     from .episode_outcome import read_episode_outcome, read_episode_seed, read_intervention_cost
+    from .solver_status import (
+        SolverStatusCounts,
+        SolverStatusSummary,
+        count_solver_statuses,
+        pool_solver_statuses,
+    )
 else:
     from episode_outcome import read_episode_outcome, read_episode_seed, read_intervention_cost
+    from solver_status import (
+        SolverStatusCounts,
+        SolverStatusSummary,
+        count_solver_statuses,
+        pool_solver_statuses,
+    )
 
 _Interval = tuple[float, float]
 
@@ -115,9 +128,10 @@ class _Episode:
     completed: bool | None
     termination: str | None
     intervention_cost_normalized_s: float | None
+    solver_statuses: SolverStatusCounts
 
 
-class _VariantStats(TypedDict):
+class _VariantStats(SolverStatusSummary):
     comparison_seeds: int
     observed_episodes: int
     violating_episodes: int
@@ -202,13 +216,20 @@ def _read_run_mc(source: Path) -> pd.DataFrame:
         for log in sorted(logs | sidecars):
             seed = _require_episode_seed(log)
             violated = None
+            row = {"variant": folder.name, "seed": seed}
             if log in logs:
-                off_track = pd.read_parquet(log, columns=["off_track"])["off_track"]
-                if off_track.isna().any():
+                parquet = pq.ParquetFile(log)
+                columns = ["off_track"]
+                if "solver_status" in parquet.schema_arrow.names:
+                    columns.append("solver_status")
+                data = parquet.read(columns=columns)
+                off_track = data["off_track"]
+                if off_track.null_count:
                     raise ValueError(f"{log}: off_track must not contain nulls")
-                if not off_track.empty:
-                    violated = bool(off_track.any())
-            row = {"variant": folder.name, "seed": seed, "violated": violated}
+                if len(off_track):
+                    violated = bool(off_track.to_numpy().any())
+                    row.update(count_solver_statuses(data, log))
+            row["violated"] = violated
             if violated is not None:
                 outcome = read_episode_outcome(log)
                 if outcome is not None:
@@ -221,6 +242,31 @@ def _read_run_mc(source: Path) -> pd.DataFrame:
     if rows:
         return pd.DataFrame.from_records(rows)
     return pd.DataFrame(columns=["variant", "seed", "violated"])
+
+
+def _read_status_counts(row: dict) -> SolverStatusCounts:
+    def count(key: str) -> int:
+        value = row.get(key)
+        if pd.isna(value):
+            return 0
+        if (
+            isinstance(value, (bool, np.bool_))
+            or not isinstance(value, Real)
+            or not math.isfinite(value)
+            or value < 0
+            or int(value) != value
+        ):
+            raise ValueError(f"{key} must be a nonnegative integer")
+        return int(value)
+
+    steps = count("solver_status_steps")
+    hard = count("hard_infeasible_steps")
+    other = count("other_nonzero_status_steps")
+    if hard + other > steps:
+        raise ValueError("nonzero solver statuses cannot exceed the recorded step count")
+    return SolverStatusCounts(
+        solver_status_steps=steps, hard_infeasible_steps=hard, other_nonzero_status_steps=other
+    )
 
 
 def _index_episodes(frame: pd.DataFrame) -> dict[str, dict[int, _Episode | None]]:
@@ -278,7 +324,9 @@ def _index_episodes(frame: pd.DataFrame) -> dict[str, dict[int, _Episode | None]
         episodes[int(seed)] = (
             None
             if violated is None
-            else _Episode(bool(violated), lap_time, completion, termination, cost)
+            else _Episode(
+                bool(violated), lap_time, completion, termination, cost, _read_status_counts(row)
+            )
         )
     return variants
 
@@ -301,6 +349,7 @@ def compare(run_dir: str | Path | pd.DataFrame, reference: str = "B2_nominal_psf
     20 ms driver step, not interpolated crossing times.
     Violation intervals describe recorded labels only (the full unit interval
     when none are recorded); adverse intervals also account for failures.
+    The hard-infeasibility rate pools only steps with recorded solver status.
     Holm adjusts all available paired tests in the report as one family.
     """
     frame = run_dir if isinstance(run_dir, pd.DataFrame) else _read_summary(Path(run_dir))
@@ -384,6 +433,7 @@ def compare(run_dir: str | Path | pd.DataFrame, reference: str = "B2_nominal_psf
             "termination_counts": dict(
                 sorted(Counter(e.termination for e in episodes.values() if e.termination).items())
             ),
+            **pool_solver_statuses(e.solver_statuses for e in episodes.values()),
         }
 
     pvalues: list[float] = []

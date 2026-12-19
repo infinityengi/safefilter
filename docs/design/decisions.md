@@ -164,3 +164,9 @@ overdamped bidirectional velocity damping (`_BRAKE_GAIN_N_PER_MPS = 5000.0`,
 2500 N), settles smoothly to `vx = 0` under `<= 60 ms` delay without reverse creep, and
 actively brakes any `vx < 0`. `B0_no_filter`, `B1_ecbf_qp`, `B4_oracle_mpc`, and
 `m8_evidence` are unaffected and retained from pre-D43 runs.
+
+**D44 (Hard-infeasibility metric).** Count a logged step as hard-infeasible
+when `solver_status` is 4 (acados QP failure) or 9 (infeasible). Count other
+nonzero statuses separately. Divide by steps with recorded solver status,
+not planned episodes or steps. Report missing seeds separately; if there
+are no recorded statuses, leave the rate unavailable rather than zero.

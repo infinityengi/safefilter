@@ -41,6 +41,46 @@ def _run(run_dir: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def test_hard_infeasibility_uses_only_logged_steps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
+    from benchmarks.stats import compare
+
+    variant = tmp_path / "B2_nominal_psf"
+    variant.mkdir()
+    (variant / "manifest.json").write_text(json.dumps({"seeds": {"episodes": [42, 43]}}))
+    (variant / "episode_0000.manifest.json").write_text(json.dumps({"seeds": {"episode": 42}}))
+    pq.write_table(
+        pa.table(
+            {
+                "off_track": [False] * 5,
+                "progress_m": [1.0] * 5,
+                "intervened": [False] * 5,
+                "solve_time_s": [0.001] * 5,
+                "solver_status": [0, 0, 4, 2, 9],
+            }
+        ),
+        variant / "episode_0000.parquet",
+    )
+
+    before = compare(tmp_path)["variants"][variant.name]
+    result = _run(tmp_path)
+    assert result.returncode == 0, result.stderr
+    summary = json.loads((tmp_path / "summary.json").read_text())["variants"][0]
+    after = compare(tmp_path)["variants"][variant.name]
+
+    for row in (before, summary, after):
+        assert row["solver_status_steps"] == 5
+        assert row["hard_infeasible_steps"] == 2
+        assert row["hard_infeasible_rate"] == pytest.approx(2 / 5)
+        assert row["other_nonzero_status_steps"] == 1
+    assert before["missing_seeds"] == after["missing_seeds"] == [43]
+
+
 def test_compare_empty_summary_uses_planned_seeds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

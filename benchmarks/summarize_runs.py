@@ -28,6 +28,7 @@ if __package__:
         read_episode_seed,
         read_intervention_cost,
     )
+    from .solver_status import SolverStatusCounts, count_solver_statuses, pool_solver_statuses
 else:
     from episode_outcome import (
         EpisodeOutcome,
@@ -35,6 +36,7 @@ else:
         read_episode_seed,
         read_intervention_cost,
     )
+    from solver_status import SolverStatusCounts, count_solver_statuses, pool_solver_statuses
 
 # Racing Parquet has one row per 50 Hz driver step, not per 500 Hz plant step.
 _STEP_S = 0.02
@@ -50,6 +52,7 @@ class _Episode:
     violation_positions: FloatArray
     outcome: EpisodeOutcome | None
     intervention_cost_normalized_s: float | None
+    solver_statuses: SolverStatusCounts
 
     @property
     def steps(self) -> int:
@@ -109,10 +112,11 @@ def _read_episode(path: Path, *, plot: bool) -> _Episode:
         positions,
         read_episode_outcome(path),
         read_intervention_cost(path),
+        count_solver_statuses(data, path),
     )
 
 
-def _summarize(variant: str, episodes: list[_Episode]) -> dict[str, str | int | float]:
+def _summarize(variant: str, episodes: list[_Episode]) -> dict[str, str | int | float | None]:
     n = len(episodes)
     k = sum(episode.violation_steps > 0 for episode in episodes)
     violation_steps = sum(episode.violation_steps for episode in episodes)
@@ -131,6 +135,7 @@ def _summarize(variant: str, episodes: list[_Episode]) -> dict[str, str | int | 
         "intervention_rate": sum(e.interventions for e in episodes) / len(solve_times),
         "solve_time_p50_s": float(p50),
         "solve_time_p99_s": float(p99),
+        **pool_solver_statuses(e.solver_statuses for e in episodes),
     }
 
 
@@ -203,6 +208,7 @@ def main() -> None:
             "violated": bool(episode.violation_steps),
             "violation_steps": episode.violation_steps,
             "progress_m": episode.progress_m,
+            **episode.solver_statuses,
         }
         for variant, episodes in variants.items()
         for episode in episodes

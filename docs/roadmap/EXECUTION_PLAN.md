@@ -78,7 +78,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked-owner`, `blocked-data`, `
 | B4 | Emergency STOP contract tests (Release Phase 2) | A1 | local | done | Docker `make test` on diff-drive, centreline brake and filter tightening: 44 passed including D43; ROS zero Twist and recovery history covered by A1 colcon. |
 | B5 | Config NaN guards + BACKUP_TAIL spec note; phase B review | B1–B4 | local | done | `make test ARGS='tests/unit/test_smoke.py -k config_rejects'`: 19 passed; strict docs build: No issues found. Phase B review (`3a837f2..1b0cc0a`): no actionable findings. |
 | C1 | Full-call deadline goes to the supervisor | B5 | local | done | Slow-tightening test reproduced NOMINAL before the fix and returned BACKUP_TAIL/DEADLINE_EXCEEDED after; `make verify`: 498 passed, 24 skipped, 6 known warnings (`runs/c1-verify.log`); strict docs build: No issues found. |
-| C2 | Hard-infeasibility metric (status 4 or 9) | B5 | local | todo | |
+| C2 | Hard-infeasibility metric (status 4 or 9) | B5 | local | done | Docker `make test` on stats, summary, merge and figures: 47 passed. Raw and summarized logs both report 2/5 hard-infeasible, one other nonzero status, and missing seed 43 separately. |
 | C3 | Lap suite config with realistic step budget | B5 | local | todo | |
 | C4 | Failure-replay tool (`benchmarks/replay_episode.py`) | B5 | local | todo | |
 | C5 | M6 statistical-target decision memo; phase C review | C1–C4 | local | todo | |
@@ -218,10 +218,10 @@ as `total_time_s`; preserve STOP on a nonfinite solver time separately.
 
 ### C2: Hard-infeasibility metric
 **Files:** `benchmarks/summarize_runs.py`, `benchmarks/stats.py`, tests in `tests/unit/test_summarize_runs.py`.
-- [ ] Definition (record as decision D44 in `docs/design/decisions.md`): a step is
+- [x] Definition (record as decision D44 in `docs/design/decisions.md`): a step is
       *hard-infeasible* iff `solver_status in {4, 9}` (acados QP failure / infeasible, spec line 304).
       Other nonzero statuses are reported separately as `other_nonzero_status_steps`.
-- [ ] Test: fixture with statuses `[0,0,4,2,9]` → `hard_infeasible_steps == 2`, rate `2/5`,
+- [x] Test: fixture with statuses `[0,0,4,2,9]` → `hard_infeasible_steps == 2`, rate `2/5`,
       `other_nonzero_status_steps == 1`; missing episodes are excluded from the step denominator
       and reported as missing. Implement; carry into `summary.json` and `compare()` output. Commit.
 
