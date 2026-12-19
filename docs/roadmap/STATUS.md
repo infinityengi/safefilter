@@ -1,7 +1,7 @@
 # Roadmap status
 
-The **only** place milestone status lives. Agents: read this first, work on the first
-card whose prerequisites are at least `agent-done`, and update its row when you finish.
+The **only** place milestone status lives. Agents: follow the ledger in
+[EXECUTION_PLAN.md](EXECUTION_PLAN.md) for what to do next; record milestone evidence here.
 For complete CLAIX-23 run provenance and full tables see [Benchmark results](../results.md).
 
 **States:** `todo` → `in-progress` → `agent-done` (agent gate passed; no evidence gate) or

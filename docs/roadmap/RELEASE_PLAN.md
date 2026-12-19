@@ -1,5 +1,10 @@
 # SafeFilter: v0.1.0 to a defensible simulation release
 
+> **Execution order, commands and progress live in [EXECUTION_PLAN.md](EXECUTION_PLAN.md).**
+> This document keeps the rationale and evidence behind each item. The
+> "First patch … Stop" and "separate assignment" wording below is historical;
+> follow the execution plan's anti-stall rules instead.
+
 ## Primary goal
 
 A new user can run a demo from a clean clone, tell exactly what happens on a bad measurement, and reproduce the evidence for each safety and performance claim. Keep v0.1.0 as a research preview until the release gates are met or explicitly revised by the owner.

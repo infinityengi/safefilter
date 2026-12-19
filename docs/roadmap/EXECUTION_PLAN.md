@@ -1,0 +1,353 @@
+# SafeFilter execution plan — finish the simulation release
+
+> **For agentic workers:** this is the single, linear plan. Work the **Ledger**
+> top to bottom. Use superpowers:executing-plans (one session implements) and
+> request one independent review at the end of each phase. Steps use `- [ ]`.
+> `docs/roadmap/RELEASE_PLAN.md` holds the *rationale*; this file holds the
+> *order, commands and acceptance*. `docs/roadmap/STATUS.md` remains the only
+> milestone board. If they disagree on order, this file wins; on facts, the
+> newest evidence wins.
+
+**Goal:** a release candidate where every claim is reproducible from this
+repository or explicitly labelled historical/unverified, with all agent-doable
+work finished and every owner-only step written as a checklist.
+
+**Architecture:** library (`src/safefilter`), benchmarks (`benchmarks/`),
+ROS 2 node (`ros2_ws/`), docs (`docs/`, Zensical via `mkdocs.yml`). Local
+Docker images `safefilter:dev` and `safefilter:jazzy`/`safefilter:jazzy-sim`.
+
+**Tech stack:** Python 3.11/3.12, uv, CasADi, acados v0.6.1 (Docker only),
+ROS 2 Jazzy + Gazebo (Docker), pytest, ruff, mypy, Zensical.
+
+**Spec:** `docs/design/spec.md`; acceptance per milestone in `docs/roadmap/M*.md`;
+design precedence `docs/design/decisions.md` D3–D5.
+
+## Global constraints
+
+- Commit identity: `Om Prakash Sahu <op.rksahu@gmail.com>`; end every commit
+  message with `Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>`.
+  Use `git -c user.name="Om Prakash Sahu" -c user.email="op.rksahu@gmail.com" commit ...`.
+- **Never push**, never publish, never tag a release, never set a STATUS state
+  to `done`. Those are owner actions (Ledger section O).
+- **CLAIX is run by the owner, separately.** The agent only writes the runbook
+  (E2) and later ingests returned data (G1).
+- Workstation `ssh workstaton_bipc393` is allowed for Docker builds and the M11
+  Gazebo sweep (D5–D8). Everything else runs locally.
+- Simulation only. Never write "hardware-validated", "certified", "guaranteed
+  safe". Historical CLAIX numbers are labelled *historical* wherever shown.
+- Preserve: `runs/` (ignored), `runs/_archive/pendrive-2026-12-19/` (read-only),
+  failed runs, MCAP bags, logs. Never delete or overwrite evidence.
+- Never weaken a test, gate threshold or statistic to make something pass.
+- Python gates: `UV_NO_SYNC=1 make verify-host` (host) and `make verify` (Docker,
+  includes acados). ROS gate: see A1. Docs gate: `uv run --no-sync zensical build --strict`
+  → prints `No issues found` (verified at plan creation).
+
+## Anti-stall operating rules (read every session)
+
+1. Start: `git status -sb`, `git log --oneline -5`, read this Ledger. **Do not
+   re-audit the repository**; the ledger and `HANDOFF.md` are the state.
+2. Pick the first ledger row whose status is `todo` and whose *Deps* are `done`.
+   Set it to `in-progress` (edit this file), do its steps, run its verification.
+3. On success: set `done`, write the evidence (command + key output line) in the
+   row's Evidence cell, commit code + this file together, continue.
+4. **Blocked is not stop.** If a task needs the owner, CLAIX, missing data or a
+   human: set `blocked-owner` / `blocked-data` with one sentence why, commit, and
+   move to the next eligible row. Owner items are collected in section O.
+5. A verification that fails after **two distinct fix attempts**: set
+   `blocked-agent`, record both attempts and the exact error, commit, move on.
+6. Stop the session only when (a) no eligible `todo` row remains, or (b) usage
+   reaches 75 % of the session budget (`/usage`). Before stopping: commit, then
+   **overwrite** `HANDOFF.md` using the template at the end of this file.
+7. End of each phase (A, B, C, D, E, G): run one `code-review` agent on
+   `git diff <phase-start-sha>..HEAD`; fix accepted findings in one extra commit;
+   record the review result in the phase's last row. Do not stop for approval.
+8. No fleets, no nested agents beyond the one phase review, no polling loops.
+
+## Ledger
+
+Status values: `todo`, `in-progress`, `done`, `blocked-owner`, `blocked-data`, `blocked-agent`.
+
+| ID | Task | Deps | Where | Status | Evidence |
+|---|---|---|---|---|---|
+| A0 | Baseline commit of prior work + this plan | — | local | done | Baseline `e22f0e3`; plan committed next. |
+| A1 | Green baseline gates | A0 | local | todo | |
+| A2 | Correct architecture diagram and README details | A1 | local | todo | |
+| B1 | Verify missing-seed accounting (Release Phase 1.1) | A1 | local | todo | |
+| B2 | Clean-clone demo + ensemble preflight (1.2) | A1 | local | todo | |
+| B3 | Pages workflow allows manual deploy on main (1.3, code only) | A1 | local | todo | |
+| B4 | Emergency STOP contract tests (Release Phase 2) | A1 | local | todo | |
+| B5 | Config NaN guards + BACKUP_TAIL spec note; phase B review | B1–B4 | local | todo | |
+| C1 | Full-call deadline goes to the supervisor | B5 | local | todo | |
+| C2 | Hard-infeasibility metric (status 4 or 9) | B5 | local | todo | |
+| C3 | Lap suite config with realistic step budget | B5 | local | todo | |
+| C4 | Failure-replay tool (`benchmarks/replay_episode.py`) | B5 | local | todo | |
+| C5 | M6 statistical-target decision memo; phase C review | C1–C4 | local | todo | |
+| D1 | Post-filter actuator-delay routing | B5 | local | todo | |
+| D2 | Deterministic 30-scenario generator | D1 | local | todo | |
+| D3 | Clearance/collision metric from odometry + geometry | D2 | local | todo | |
+| D4 | Sweep runner + summary table | D3 | local | todo | |
+| D5 | Workstation setup | D4 | workstation | todo | |
+| D6 | Pilot: 1 scenario × 4 modes | D5 | workstation | todo | |
+| D7 | Full M11 sweep: 30 × 4 | D6 | workstation | todo | |
+| D8 | Demo 2 media + M11 docs; phase D review | D7 | local | todo | |
+| E1 | Packaging + notebook receipts | C5 | local | todo | |
+| E2 | CLAIX runbook for the owner | C5 | local | todo | |
+| E3 | 6-page technical report (`paper/`) | D8 | local/workstation | todo | |
+| E4 | 9 slides (`slides/`) | E3 | local | todo | |
+| E5 | ≤ 90 s video | D8 | local | todo | |
+| E6 | Consistency pass + release-candidate checklist; phase E review | E1–E5 | local | todo | |
+| G1 | Ingest owner-returned CLAIX data; phase G review | O1 | local | blocked-owner | waits for O1 |
+
+## Review focus (failure modes no single task test covers)
+
+1. A run that is missing, timed out or crashed must never count as a success or
+   as "no violation" anywhere (stats, figures, M11 summary, report).
+2. Historical numbers must never be presented as produced by current HEAD.
+3. A Gazebo trial with no contact message is not "no collision"; only the D3
+   clearance metric plus contact data decides.
+4. Delayed modes must delay the **filtered** command (after D1), and the
+   measured delay distribution must be reported, including exceedances.
+5. STOP must output the emergency action (zero Twist / straight braking),
+   never terminal steering, including while waiting for recovery.
+
+---
+
+## Phase A — stabilize
+
+### A1: Green baseline gates
+- [ ] `uv sync --locked --extra dev --extra bench --extra docs --extra viz`
+- [ ] `UV_NO_SYNC=1 make verify-host` → expect exit 0 (last known: 376 passed, 141 skipped).
+- [ ] `make docker-build` if `docker image inspect safefilter:dev` fails; then `make verify`
+      → exit 0 (last known: 493 passed, 24 skipped; 6 acados `W_e` warnings are known).
+- [ ] ROS gate: `make docker-build-ros` if needed, then
+      `docker run --rm -v "$PWD":/ws/safefilter safefilter:jazzy bash -lc "cd ros2_ws && colcon build --symlink-install && colcon test && colcon test-result --verbose"` → 0 errors/failures.
+- [ ] Docs gate passes; `git diff --check` clean.
+- [ ] Any failure: use superpowers:systematic-debugging, fix, re-run. Record counts in Evidence. Commit.
+
+### A2: Correct architecture diagram and README details
+**Files:** `docs/design/spec.md` §3 (ASCII diagram + text), `docs/assets/architecture.svg`,
+`README.md` "Architecture" section, `docs/index.md` if it repeats the claims.
+Verified mismatches to fix (code is the truth; do not change code here):
+- [ ] Stage 6 "Logger" is drawn inside `SafetyFilter.filter`; `filter.py` does no logging.
+      `StepRecord` is written by the caller (`benchmarks/run_mc.py` via `src/safefilter/logging.py`).
+      Move the logger outside the filter box, labelled "caller (benchmarks) logs StepRecord → Parquet".
+- [ ] The ROS 2 node builds `SafetyFilter(model, backend, DiffDriveBrake(model), config=config)`
+      (`safefilter_node.py:69`) with **no** tightening modules. Label the ROS 2 output path
+      "ROS 2 node: nominal PSF (no ensemble/latency/estimator tightening)".
+- [ ] Stage 0: input failure goes to `BackupSupervisor.update(estimate_stale=…, nan_detected=…)`
+      which yields STOP; recovery needs `recover_after_k_solves` good solves. Say so.
+- [ ] Deadline: the supervisor receives `solve_time_s` (solve only). Until C1 lands, README
+      "deadline miss" must say "solver deadline miss". (C1 updates this text again.)
+- [ ] STOP output: draw/describe STOP as `backup.emergency_stop(x)` (zero Twist / straight
+      braking), distinct from TERMINAL `backup(x)`.
+- [ ] README feature list: replace "split-conformal calibration (0.952 joint Bonferroni
+      coverage)" with "split-conformal calibration (historical joint coverage 0.952; the M6
+      per-dimension gate was missed and wet-surface certainty rose — see results)".
+      Verify the "5-member" count against `configs/` ensemble settings; fix if different.
+- [ ] Render check: `uv run --with cairosvg python -c "import cairosvg; cairosvg.svg2png(url='docs/assets/architecture.svg', write_to='/tmp/arch.png')"`
+      then view `/tmp/arch.png`. Docs gate passes. Commit "docs: correct architecture diagram".
+
+## Phase B — verify work already in the tree, then tick it
+
+Release-plan items 1.1, 1.2 and Phase 2 were implemented in the dirty tree before
+this plan. Each B task **verifies with the stated tests, adds only missing tests,
+and ticks the matching checkbox in `RELEASE_PLAN.md`**.
+
+### B1: Missing-seed accounting
+- [ ] `make test ARGS='tests/unit/test_stats.py tests/unit/test_summarize_runs.py tests/unit/test_merge_blocks.py'` → all pass, none skipped.
+- [ ] Confirm a test asserts, before **and** after `_run(tmp_path)`: `missing_seeds == failed_seeds == [43]`,
+      `adverse_episodes == 1`, for (a) seed absent from every variant, (b) manifest-only variant,
+      (c) cached `episodes.parquet`. Add any missing case to `tests/unit/test_stats.py`. Tick 1.1.
+
+### B2: Clean-clone demo + preflight
+- [ ] `rm -rf /tmp/sf-clean && git clone -q . /tmp/sf-clean && cd /tmp/sf-clean && make bench ARGS='benchmarks/run_mc.py experiment=final_smoke experiment.variants=[B0_no_filter,B2_nominal_psf]'`
+      → each `runs/final_smoke/<variant>/smoke_summary.json` reports 2 episodes, 16 steps; B2 0 solver failures.
+- [ ] Tests exist for `_preflight_ensembles` (`benchmarks/run_mc.py:419`): missing file, wrong digest,
+      valid file. Add missing ones. Tick 1.2. Delete `/tmp/sf-clean`.
+
+### B3: Pages workflow
+- [ ] `.github/workflows/docs.yml:31` → `if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'`.
+      PRs stay build-only. Validate: `uv run --with pyyaml python -c "import yaml;yaml.safe_load(open('.github/workflows/docs.yml'))"`.
+- [ ] Deploy + HTTP 200 check is owner item O2. Set B3 `done` for the code part.
+
+### B4: Emergency STOP contract
+- [ ] Confirm command-value (not only mode) assertions exist; add missing ones:
+      `tests/unit/test_diffdrive_casadi.py`: STOP returns `[0.0, 0.0]` on every STOP tick for stale
+      estimate, NaN input, low certainty, solver status 1; recovery to NOMINAL only after 3 good solves;
+      TERMINAL still returns `backup(x)` feedback. Use the reproducer in RELEASE_PLAN Phase 2
+      (lags 0.2/0.35 s, horizon 20, `dt_fine=.05`, `deadline_s=1`, `max_estimate_age_s=.1`,
+      state `[0,0,0,.2,.1]`, proposal `[.2,.1]`, ages `[0,1,0,0,0]`) — STOP ticks must not equal `[-0.26, -0.65119]`.
+      `tests/unit/test_centreline_brake.py`: racing STOP at `n=1`, `vx=4`, zero curvature has steering `0.0`
+      and braking force ≤ 0; never reverses (vx stays ≥ 0 over a 2 s rollout).
+- [ ] `ros2_ws/.../test_watchdogs_launch.py` or `test_safefilter_node.py`: a STOP result publishes zero Twist.
+- [ ] D43 regression (60 ms delayed braking) stays green. Tick Phase 2 checkbox 1–2.
+
+### B5: Config guards, BACKUP_TAIL note, phase review
+- [ ] `tests/unit/test_smoke.py::test_config_rejects_invalid_values` covers NaN for `dt_fine`, `dt_coarse`,
+      `deadline_s`, `passthrough_tol` (code at `src/safefilter/config.py:56-62` already rejects). Tick.
+- [ ] Add to spec §8 one paragraph: "BACKUP_TAIL replays stored inputs; no feedback term is implemented."
+- [ ] Phase B review (rule 7). Commit.
+
+## Phase C — remaining library/benchmark fixes (local)
+
+### C1: Full-call deadline
+**Files:** `src/safefilter/filter.py` (~L285–340), `tests/unit/test_filter_tightening.py`.
+- [ ] Failing test `test_slow_preprocessing_triggers_deadline`: a tightening module whose
+      `__call__` sleeps `1.5 × deadline_s` with a fast solver → `result.mode is not FilterMode.NOMINAL`
+      and the reason names the deadline.
+- [ ] Implement: pass `time.perf_counter() - start` (elapsed since `filter()` entry, measured
+      immediately before `self._supervisor.update`) as the supervisor's time input; keep the
+      solve-only time in the result/StepRecord `solve_time_s`. Offline configs (deadline 120 s) unaffected.
+- [ ] `make verify` green; update README/spec deadline wording ("full filter-call deadline"). Commit.
+
+### C2: Hard-infeasibility metric
+**Files:** `benchmarks/summarize_runs.py`, `benchmarks/stats.py`, tests in `tests/unit/test_summarize_runs.py`.
+- [ ] Definition (record as decision D44 in `docs/design/decisions.md`): a step is
+      *hard-infeasible* iff `solver_status in {4, 9}` (acados QP failure / infeasible, spec line 304).
+      Other nonzero statuses are reported separately as `other_nonzero_status_steps`.
+- [ ] Test: fixture with statuses `[0,0,4,2,9]` → `hard_infeasible_steps == 2`, rate `2/5`,
+      `other_nonzero_status_steps == 1`; missing episodes are excluded from the step denominator
+      and reported as missing. Implement; carry into `summary.json` and `compare()` output. Commit.
+
+### C3: Lap suite
+- [ ] Create `configs/experiment/lap_suite.yaml` (inherit `final`), `laps: 2`, step 20 ms,
+      `max_steps: 56300` for Spielberg (2 × 4315.91 m / 9.2 m/s = 46,913 steps × 1.2) and
+      `59700` for Hockenheim (2 × 4569.83 m → 49,673 × 1.2). Header comment: predeclared timeout;
+      nonfinishers counted; this suite is run on CLAIX by the owner (E2).
+- [ ] Test (`tests/integration/test_lap_measurement.py`): config resolves, budgets as above. Commit.
+
+### C4: Failure-replay tool
+- [ ] `benchmarks/replay_episode.py --manifest <episode.manifest.json> --out <dir> [--steps a:b]`
+      re-runs one episode from its **manifest seed and resolved config** (not the episode number)
+      and writes Parquet with the extra fields listed in RELEASE_PLAN Phase 3 bullet 2 where available.
+- [ ] Test on a `final_smoke` episode: replay reproduces the original step Parquet hash (or identical
+      `x`, `u_safe` arrays). Real failure replays (M8 0166, Spielberg 0022, shock) need CLAIX data → G1.
+
+### C5: M6 decision memo + phase review
+- [ ] Write `docs/design/decisions.md` entry "D45 (proposed, owner decides)": marginal 93.5–96.5 %
+      per dimension (missed: 99.08/97.57/97.69 %) vs joint Bonferroni (met: 95.2 %). Options + consequence.
+      Add owner item O6. Do not retune.
+- [ ] Phase C review. Commit.
+
+## Phase D — M11 Gazebo evidence (workstation)
+
+### D1: Post-filter actuator-delay routing
+**Files:** `ros2_ws/src/safefilter_ros/launch/safefilter.launch.py:35-70`, launch tests.
+- [ ] Target graph — filtered-delay: smoother → `/cmd_vel_presafe` → filter → `/cmd_vel_safe_predelay`
+      → `delay_injector` → `/cmd_vel_smoothed`. unfiltered-delay: `/cmd_vel_presafe` → injector →
+      `/cmd_vel_smoothed`. Non-delay modes unchanged.
+- [ ] Failing launch-description test asserting these remappings for all four modes; implement; colcon gate green.
+- [ ] Update M11 card "Pitfalls" text (the "injector delays the proposal before the filter" sentence). Commit.
+
+### D2: Scenario generator
+- [ ] `ros2_ws/src/safefilter_ros/safefilter_ros/scenarios.py`: `make_scenarios(n: int = 30, seed: int = 2026) -> list[Scenario]`,
+      `Scenario(id, spawn: tuple[float,float], goal: tuple[float,float], obstacles: list[tuple[float,float,float]])` (x, y, radius),
+      inside the TB3 world bounds used by the pilots; spawn/goal ≥ 0.5 m from every obstacle edge;
+      spawn–goal distance ≥ 2 m; deterministic.
+- [ ] Tests: determinism (same seed → identical JSON), constraints above, 30 distinct scenarios.
+      Write `configs/m11_scenarios.json`. Commit.
+
+### D3: Clearance metric
+- [ ] `benchmarks/m11_clearance.py`: `min_clearance(odom_xy: np.ndarray, obstacles, robot_radius_m: float) -> float`
+      (signed distance robot disc ↔ nearest obstacle disc). Use the TB3 radius from the installed model
+      (record source path); collision iff clearance ≤ 0. Contact topics are secondary evidence.
+- [ ] Tests: synthetic straight pass at 0.3 m → 0.3 − r; overlap → negative; empty odometry → error, not "safe". Commit.
+
+### D4: Sweep runner + summary
+- [ ] `scripts/m11_sweep.py --scenarios configs/m11_scenarios.json --modes unfiltered filtered unfiltered-delay filtered-delay --runs-dir runs/m11-sweep-<date> [--only 0]`
+      calling `trial_runner` per (scenario, mode) with `record_contacts:=true`; resumable (skips completed
+      manifests); never deletes failures.
+- [ ] `benchmarks/m11_summary.py runs/m11-sweep-<date>` → CSV + Markdown: per mode collisions (D3),
+      min clearance, goal reached, timeouts/crashes (counted, never as success), node rate, tick p99,
+      delay distribution incl. count outside 40–80 ms. Unit-test on two fake trial dirs. Commit.
+
+### D5: Workstation setup
+- [ ] Local: `git bundle create /tmp/sf.bundle --all`; `scp /tmp/sf.bundle workstaton_bipc393:~/`;
+      remote: `git clone ~/sf.bundle ~/workspace/safefilter`. Build `safefilter:jazzy-sim` there
+      (`make docker-build-ros` and the sim image per `docker/docker-compose.yml`). Evidence: image IDs, HEAD SHA.
+
+### D6: Pilot
+- [ ] Remote: `scripts/m11_sweep.py ... --only 0`. Pass criteria: 4 trials have manifests with clean
+      source SHA; filtered modes ≥ 50 Hz and tick p99 < 12 ms; delayed modes show filtered-command delay;
+      clearance computed for all 4. Fail → fix locally, re-bundle, repeat (max two attempts, then `blocked-agent`).
+
+### D7: Full sweep
+- [ ] Remote: full 30 × 4; then `m11_summary.py`. Copy summary CSV/MD + bags index back to local
+      `runs/m11-sweep-<date>/` (ignored). Gate (M11 card): filtered 0 collisions, unfiltered shows
+      collisions/grazes, ≥ 50 Hz, p99 < 12 ms. **Record met/missed honestly; never rerun to hide failures.**
+
+### D8: Demo 2 media + docs + phase review
+- [ ] `python benchmarks/make_ros_media.py <bag> docs/assets/gazebo_replay.gif` for one paired scenario.
+- [ ] Add M11 section to `docs/results.md` (simulation, date, SHA, table from D7); STATUS M11 Notes:
+      gate met/missed/unverified (state stays `awaiting-compute`). Phase D review. Commit.
+
+## Phase E — release materials
+
+### E1: Packaging + notebook
+- [ ] `uv build`; fresh venv `uv venv /tmp/wh && uv pip install --python /tmp/wh dist/*.whl && /tmp/wh/bin/python -c "import safefilter;print(safefilter.__version__)"` → `0.1.0`.
+- [ ] `uv run --no-sync --extra viz pytest -q tests/unit/test_notebooks.py` passes. Update M10 Notes. Colab = O3.
+
+### E2: CLAIX runbook (owner executes)
+- [ ] Create `slurm/RUNBOOK.md`: (1) transfer/verify archives from original PC (from HANDOFF/
+      `slurm/README.md` recovery section, with `sha256sum -c`), (2) `slurm/build_sif.sh` and SIF checksum,
+      (3) exact `sbatch` lines for: failure replays (C4 tool) M8 0166, Spielberg 0022, shock
+      0002/0005/0009/0018/0025/0028; M8 ≥ 368 zero-event episodes per chosen variant (predeclared);
+      M7 B2 vs L2L3 at certainty thresholds 0.35/0.5/0.7/0.9 on development seeds then held-out;
+      lap suite (C3); (4) what to copy back (manifests, Parquet, logs, `sha256sum` list) into
+      `runs/_archive/claix-<date>/`. Commit.
+
+### E3: Report
+- [ ] `paper/main.tex` (IEEEtran, ≤ 6 pages) using spec §16 structure and existing figures in
+      `docs/assets/`. Every number cites its source table; historical numbers labelled historical.
+      Build: `docker run --rm -v "$PWD":/w -w /w/paper texlive/texlive:latest latexmk -pdf main.tex`
+      (pull on the workstation if slow). Check page count ≤ 6 with `pdfinfo`.
+
+### E4: Slides
+- [ ] `slides/main.tex` (Beamer, 9 frames) following the report; same build; `pdfinfo` → 9 pages.
+
+### E5: Video
+- [ ] `scripts/make_video.sh`: ffmpeg concat of title card, `smoke_replay.gif`, `hero_spielberg.gif`
+      (labelled historical), `gazebo_replay.gif` → `docs/assets/demo.mp4`.
+      `ffprobe -show_entries format=duration` ≤ 90 s.
+
+### E6: Consistency pass + RC checklist + phase review
+- [ ] Grep README/docs/paper/slides for "guarantee|certif|hardware|validated" and fix any overclaim.
+- [ ] STATUS.md Notes updated per card (met/missed/unverified); no state set to `done`.
+- [ ] `CHANGELOG.md` "Unreleased" lists changes. Full gates (A1) green. Phase E review. Commit.
+- [ ] Overwrite `HANDOFF.md`: "Release candidate ready; owner items O1–O7 open".
+
+## Phase G — after the owner returns CLAIX data
+
+### G1: Ingest
+- [ ] Verify checksums of `runs/_archive/claix-<date>/`; reconcile manifests (source SHA, seeds, track
+      hashes, overrides, policy/weights digests) per RELEASE_PLAN Phase 0. Rebuild tables with
+      `benchmarks/summarize_runs.py` + `stats.compare`; regenerate figures; update `docs/results.md`,
+      report and slides. Phase G review. Commit.
+
+## Section O — owner-only items (agent never does these)
+
+| ID | Item | Unblocks |
+|---|---|---|
+| O1 | Run `slurm/RUNBOOK.md` on CLAIX; copy results to `runs/_archive/claix-<date>/` | G1 |
+| O2 | Approve push; run docs workflow on main; check site root + results page return HTTP 200 | M10 |
+| O3 | Colab "Run All" on the notebook; record link | M10 |
+| O4 | Qualified controls review of STOP/TERMINAL/BACKUP_TAIL behaviour | M7/M11 claims |
+| O5 | Milestone sign-off (`done`) and any version tag | release |
+| O6 | Decide D45 (M6 coverage target) | M6 |
+| O7 | Approve final report/slides/video for publication | M12 |
+
+## HANDOFF.md template (overwrite, ≤ 60 lines)
+
+```markdown
+# SafeFilter handoff
+Updated: <date time> | HEAD: <sha> | Tree: clean/dirty
+Plan: docs/roadmap/EXECUTION_PLAN.md (ledger is the state)
+## Last session
+- Done: <ledger IDs>
+- Blocked: <ID — reason>
+## Next
+- First eligible row: <ID> — <task>
+## Gates at HEAD
+- verify-host: <passed/skipped> | verify: <...> | colcon: <...> | docs: ok/fail
+## Notes the next session must know (max 5 bullets)
+```

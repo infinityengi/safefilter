@@ -46,6 +46,8 @@ nav:
       - Decisions: design/decisions.md
   - Roadmap:
       - Status: roadmap/STATUS.md
+      - Execution plan: roadmap/EXECUTION_PLAN.md
+      - Release plan: roadmap/RELEASE_PLAN.md
       - M0 Toolchain: roadmap/M00-toolchain.md
       - M1 Toy PSF: roadmap/M01-toy-psf.md
       - M2 Vehicle and track: roadmap/M02-vehicle-and-track.md
