@@ -417,7 +417,7 @@ manifests, `trials/summary.{csv,md}`). Simulation only — not hardware validati
 | unfiltered-delay | 35 | 30 | 5 | 0 | 0.064 | – | – | 60.4/80.3 | 138/8,401 |
 | filtered-delay | 31 | 30 | 1 | 0 | 0.058 | 50.01 | 3.59 | 60.6/80.2 | 537/40,251 (max 83.6) |
 
-All 18 failed attempts timed out before a goal was sent (13 MCAP-subscription, 3 Nav2-ready, 2 navigator-activate);
+All 17 failed attempts timed out before a goal was sent (12 MCAP-subscription, 3 Nav2-ready, 2 navigator-activate);
 the sweep retried such pairs up to three times and every attempt is retained and counted.
 
 **Gate (M11 card):** filtered 0 collisions — **met**; tick p99 < 12 ms — **met**; node ≥ 50 Hz — **missed** for

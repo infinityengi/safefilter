@@ -83,6 +83,16 @@ def test_sweep_does_not_retry_a_failure_after_the_goal_was_sent(sweep, tmp_path:
     assert sweep._has_completed_manifest(tmp_path)
 
 
+def test_sweep_does_not_retry_a_launch_killed_with_a_started_manifest(
+    sweep, tmp_path: Path
+) -> None:
+    _write_attempt(tmp_path, 1, {"outcome": "started"})
+    (tmp_path / "attempt_001" / "result.json").write_text(
+        json.dumps({"outcome": "timeout"}), encoding="utf-8"
+    )
+    assert sweep._has_completed_manifest(tmp_path)
+
+
 def test_sweep_refuses_to_launch_from_a_dirty_source_tree(sweep, monkeypatch) -> None:
     from types import SimpleNamespace
 

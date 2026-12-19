@@ -48,6 +48,8 @@ def _has_completed_manifest(pair_dir: Path) -> bool:
     """Return whether this pair has a terminal manifest; leave all evidence intact.
 
     A Nav2 bringup failure is retried until it has happened _MAX_BRINGUP_ATTEMPTS times.
+    An attempt whose launcher finished (result.json) without a terminal manifest is final:
+    the goal may already have been sent before the process group was killed.
     """
     bringup_failures = 0
     for path in pair_dir.rglob("manifest.json"):
@@ -58,6 +60,15 @@ def _has_completed_manifest(pair_dir: Path) -> bool:
         if outcome == "failed" and manifest.get("error") in _BRINGUP_ERRORS:
             bringup_failures += 1
         elif outcome in ("succeeded", "failed"):
+            return True
+    for attempt in pair_dir.glob("attempt_*"):
+        manifests = [
+            json.loads(p.read_text(encoding="utf-8")).get("outcome")
+            for p in attempt.rglob("manifest.json")
+        ]
+        if (attempt / "result.json").exists() and not any(
+            outcome in ("succeeded", "failed") for outcome in manifests
+        ):
             return True
     return bringup_failures >= _MAX_BRINGUP_ATTEMPTS
 
