@@ -84,7 +84,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked-owner`, `blocked-data`, `
 | C5 | M6 statistical-target decision memo; phase C review | C1–C4 | local | done | Strict docs build: No issues found. D45 proposed; O6 remains owner-only. Phase C review (`0bfa805..7930b53`): one finding adjudicated below, no accepted code changes. |
 | D1 | Post-filter actuator-delay routing | B5 | local | done | Old graph failed the filtered-delay case; fresh Jazzy colcon gate: 25 tests, 0 errors/failures/skips (`runs/d1-colcon.dllyr4`). |
 | D2 | Deterministic 30-scenario generator | D1 | local | done | Determinism and distances: `test_scenarios.py` passed; all 60 endpoints lie in free cells with five-cell padding in the installed `nav2_bringup/maps/tb3_sandbox.pgm`. |
-| D3 | Clearance/collision metric from odometry + geometry | D2 | local | todo | |
+| D3 | Clearance/collision metric from odometry + geometry | D2 | local | done | `pytest -q tests/unit/test_m11_clearance.py`: 2 passed. Waffle disc radius 0.24 m bounds the offset chassis in `/opt/ros/jazzy/share/nav2_minimal_tb3_sim/urdf/gz_waffle.sdf.xacro`. |
 | D4 | Sweep runner + summary table | D3 | local | todo | |
 | D5 | Workstation setup | D4 | workstation | todo | |
 | D6 | Pilot: 1 scenario × 4 modes | D5 | workstation | todo | |
@@ -269,10 +269,10 @@ runs after that decision and does not need a second supervisor.
       Write `configs/m11_scenarios.json`. Commit.
 
 ### D3: Clearance metric
-- [ ] `benchmarks/m11_clearance.py`: `min_clearance(odom_xy: np.ndarray, obstacles, robot_radius_m: float) -> float`
+- [x] `benchmarks/m11_clearance.py`: `min_clearance(odom_xy: np.ndarray, obstacles, robot_radius_m: float) -> float`
       (signed distance robot disc ↔ nearest obstacle disc). Use the TB3 radius from the installed model
       (record source path); collision iff clearance ≤ 0. Contact topics are secondary evidence.
-- [ ] Tests: synthetic straight pass at 0.3 m → 0.3 − r; overlap → negative; empty odometry → error, not "safe". Commit.
+- [x] Tests: synthetic straight pass at 0.3 m → 0.3 − r; overlap → negative; empty odometry → error, not "safe". Commit.
 
 ### D4: Sweep runner + summary
 - [ ] `scripts/m11_sweep.py --scenarios configs/m11_scenarios.json --modes unfiltered filtered unfiltered-delay filtered-delay --runs-dir runs/m11-sweep-<date> [--only 0]`
