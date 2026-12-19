@@ -22,7 +22,6 @@ from launch_ros.actions import Node, SetParameter, SetRemap
 from launch_ros.substitutions import FindPackageShare
 
 _MODES = ("unfiltered", "filtered", "unfiltered-delay", "filtered-delay")
-_SPAWN = ("-2.0", "-0.5")
 
 
 def _include(package: str, launch_file: str, **args: str) -> IncludeLaunchDescription:
@@ -44,6 +43,8 @@ def _trial(
     context: LaunchContext,
 ) -> list[GroupAction | RegisterEventHandler | TimerAction | ExecuteProcess]:
     mode = LaunchConfiguration("mode").perform(context)
+    spawn_x = LaunchConfiguration("spawn_x").perform(context)
+    spawn_y = LaunchConfiguration("spawn_y").perform(context)
     filtered = mode in ("filtered", "filtered-delay")
     delayed = mode.endswith("-delay")
     command_topics = ["/cmd_vel_nav", "/cmd_vel_smoothed", "/cmd_vel"]
@@ -106,8 +107,8 @@ def _trial(
         use_rviz="False",
         use_sim_time="True",
         use_composition="False",
-        x_pose=_SPAWN[0],
-        y_pose=_SPAWN[1],
+        x_pose=spawn_x,
+        y_pose=spawn_y,
         **simulation_args,
     )
     chain = _include(
@@ -135,7 +136,8 @@ def _trial(
             "--runs-dir",
             LaunchConfiguration("runs_dir"),
             "--spawn",
-            *_SPAWN,
+            spawn_x,
+            spawn_y,
             "--goal",
             LaunchConfiguration("goal_x"),
             LaunchConfiguration("goal_y"),
@@ -195,6 +197,8 @@ def generate_launch_description() -> LaunchDescription:
             DeclareLaunchArgument("mode", default_value="filtered", choices=list(_MODES)),
             DeclareLaunchArgument("headless", default_value="True", choices=["True", "False"]),
             DeclareLaunchArgument("seed", default_value="0"),
+            DeclareLaunchArgument("spawn_x", default_value="-2.0"),
+            DeclareLaunchArgument("spawn_y", default_value="-0.5"),
             DeclareLaunchArgument("goal_x", default_value="1.0"),
             DeclareLaunchArgument("goal_y", default_value="-0.5"),
             DeclareLaunchArgument("runs_dir", default_value="runs"),
