@@ -1,0 +1,258 @@
+# SafeFilter advantage: paired simulation evidence plan
+
+## Primary goal
+
+Show a reader **when replacing a proposed command with SafeFilter's command changes
+the outcome, compared with what, and at what cost**. A reproducible null result
+or a case where the filter makes things worse is a valid outcome.
+
+**Status:** proposal only, not results or a change to the release gates. Planning
+baseline `2c959b8`. An exploratory local comparison was interrupted; do not cite
+it, infer counts from it, or treat the existing test scenes as unseen data.
+
+**Architecture:** start with recorded evidence, then run a small paired benchmark
+outside ROS. Compare with a competent braking rule before spending time on Gazebo.
+Use the existing differential-drive model, acados backend, and statistics helpers.
+No CLAIX access, hardware, new training, or changes to the filter are needed.
+
+**References:** `docs/design/spec.md`, `docs/roadmap/M11-ros2-node.md`,
+`docs/roadmap/EXECUTION_PLAN.md` D1-D8 and `docs/results.md` sections 3 and 8.
+
+### Paste this into the next model
+
+> Read `docs/superpowers/plans/2026-12-20-safefilter-advantage.md`. Execute
+> phases 0-2 and the applicable parts of phase 5 only. Use one local session,
+> no fleet, no CLAIX, no full Gazebo rerun. Start with the referenced files, not
+> a repo audit. Commit the protocol and tested runner before collecting results.
+> Never tune the filter or discard failures. Return the paired table, one
+> before/during/after trace, evidence paths, limitations and the next decision.
+> Stop there. Do not start release work or optional phases without a separate request.
+
+For a second session substitute "phase 3 and phase 5"; for a ROS-specific
+question substitute "phase 4 and phase 5". Use the repository's execution and
+commit conventions. Each phase should be independently reproducible.
+
+### What is worth testing
+
+| Question | Comparison | What a positive result would support |
+|---|---|---|
+| Does the filter ever prevent a modeled collision? | Same unsafe command, bypass vs filter | Mechanism under known dynamics, not typical driving performance |
+| Is it better than stopping whenever something is close? | Filter vs fixed-distance brake on both hazardous and passable paths | Better safety or useful motion at comparable safety |
+| Does it improve an already competent stack? | Nav2 vs Nav2 + filter, same downstream safeguards | Incremental benefit in that exact stack only |
+| Is the advanced method necessary? | Racing B0 vs B2, then B2 vs full | Value of filtering and value of the extra modules are different claims |
+
+**Review focus:** look for mismatched seeds, reused controller state, collisions
+between samples, a stationary robot winning by doing nothing, and failures
+silently excluded from either arm. Never select the best-looking seed or change
+the primary metric after seeing results.
+
+## Phase 0 - Freeze the question and check the existing interfaces
+
+**How this serves the primary goal:** fixes what would count as a benefit before
+the agent sees new outcomes.
+
+- [ ] Read `tests/integration/test_diffdrive_acados.py:46-89` for the seeded
+  scenes and `tests/unit/test_diffdrive_casadi.py:30-71` for pass-through,
+  projection and infeasible cases. These test the filtered path; they do not
+  by themselves give a paired effect size.
+- [ ] Use `DiffDrive.step(x, u, dt)` (`src/safefilter/models/diff_drive.py:79`),
+  `SafetyFilter.reset(x)` and `filter(x, u, monotonic(), context=ctx).u_safe`
+  (`src/safefilter/filter.py:234-335`). Copy the integration fixture's
+  `AcadosDiffDriveBackend` construction with a fresh temporary build directory.
+  `DiffDriveBrake(model)(x)` is bounded braking, **not** the zero command
+  returned by `emergency_stop` (`src/safefilter/backup/diffdrive_brake.py:9-30`).
+- [ ] Record a clean source SHA, Docker image ID, configuration, seed lists,
+  sample period, budgets, outcome rules and exact commands in a new
+  `runs/advantage-<UTC timestamp>/` directory. Save the protocol with the
+  benchmark code in git before the measured run. Do not edit original evidence.
+- [ ] Reserve seeds 90000-90002 for setup checks only. Stop on a missing
+  backend; do not silently switch solvers, margins or time limits.
+
+## Phase 1 - Extract what the existing evidence actually says
+
+**How this serves the primary goal:** answers the cheapest questions without
+spending another night on simulation.
+
+- [ ] Reconcile `runs/m11-sweep-2026-12-19/trials/summary.csv` with manifests
+  by `(scenario, mode, attempt)`. Expect 120 distinct successful pairs and 17
+  additional pre-goal timeouts in 137 attempts. Preserve all attempts. Report
+  startup availability separately from performance after goal dispatch.
+- [ ] Keep the original verdict: no sampled D3 collisions in either arm, so no
+  demonstrated collision reduction. Neither "Nav2 was too good" nor "the filter
+  was useless" follows. An across-run minimum is not a paired comparison.
+  Do not round 49.9724 Hz up to a pass or ignore delays above 80 ms.
+- [ ] If per-trial records already exist, join by scenario separately with
+  delay off and on. Report the median paired change in minimum clearance and
+  goal time, counts improved/tied/worse and missing pairs. Otherwise defer bag
+  extraction to phase 4. Never compare timestamps from different clock domains.
+- [ ] Cite `docs/results.md:1-9,85-118` as **historical, not reverified**:
+  Spielberg violations B0 50/50, nominal B2 1/50, full quadrature 1/50.
+  This suggests a benefit over bypass, not superiority over B2. The M8
+  single-variant run in `slurm/RUNBOOK.md:203-228` cannot establish that
+  comparison. A future owner-run comparison needs the same policy, tracks,
+  initial states, disturbances, limits and held-out seeds across variants.
+- [ ] Deliver `baseline.md` under the new run directory with source paths
+  and one sentence each for supported, unsupported and unknown claims.
+  If original bags are unavailable, say so; never recreate historical records.
+
+## Phase 2 - A cheap, direct demonstration of intervention
+
+**How this serves the primary goal:** produces a paired example in which a
+reader can trace the proposed command, the correction and the physical outcome.
+
+**Proposed files:** `benchmarks/advantage.py`, `tests/unit/test_advantage.py`.
+Keep the production controller and the existing integration test unchanged.
+
+- [ ] Write tests first for `clearance_m(x, centers, radii) -> float`:
+  robot at origin, radius 0.22 m, obstacle radius 0.08 m at x=0.40, 0.30
+  and 0.29 m gives +0.10, 0 and -0.01 m within floating-point tolerance.
+  Reject NaNs. Test a mid-tick contact with clear endpoints, mismatched
+  scene hashes, missing arm, and a collision followed by a clear final pose.
+  Run `uv run --no-sync pytest -q tests/unit/test_advantage.py` before and
+  after implementation; verify the intended failure, then a pass.
+- [ ] Implement `make_scene(seed: int)` by copying the integration test's
+  exact RNG order. Eight static discs; first directly ahead, initial gap
+  0.12-0.65 m. Use seeds 0-199 as a **known regression set**. Save the
+  scene once and make independent copies for each arm. Run 100 ticks at
+  0.05 s, velocity lags 0.20/0.35 s, fixed proposal `[0.55, 0]`. Use
+  horizon 20, 20 fine steps, 0.015 m margin, 21 rows of disc parameters.
+  The fixture's 10 s deadline isolates functionality, not real-time performance.
+- [ ] Implement `run_arm(scene, arm: str) -> dict` for `raw` and `filtered`.
+  Both start from rest, advance their **own** state with the same plant and
+  exogenous proposal, and receive identical geometry. Reset the filter and
+  solver warm start between scenes. Never replay one arm's states into the
+  other. First check at t=0, then at 0.025 and 0.05 s from each tick's
+  starting state. Advance once per tick, not twice.
+- [ ] Measure physical gap `min(norm(position - center) - radius - 0.22)`
+  independently of solver predictions, slack and tightening. Any sampled
+  gap <= 0 is contact. Latch first contact and stop that arm; never credit
+  motion through an obstacle. This is sampled model geometry, not a proof
+  of continuous separation. A solve fallback is not automatically contact:
+  log actual motion, solver status, mode, reason and fallback count.
+- [ ] Store `scenes.json`, `episodes.csv` (seed, scene hash, arm, outcome,
+  minimum gap, first contact time, progress, interventions, STOP ticks,
+  solver failures, elapsed time) and `traces/<seed>-<arm>.csv` (time, pose,
+  speed, proposed/applied commands, gap and mode). Missing, crashed or invalid
+  runs count as adverse and are also tabulated separately from contact.
+- [ ] Add a negative control: identical starts with all eight obstacle centers
+  moved to 5 m from the start along their original bearings. Verify the raw path is clear;
+  measure unnecessary interventions, speed loss and stops. A controller
+  that always stops must fail the progress comparison.
+- [ ] Implement the CLI below plus `--suite smoke` for the reserved seeds.
+  Check identical scene hashes across arms, static obstacles, finite units
+  and deterministic initial states. Fix plumbing only. Commit the runner,
+  then collect the measured run. These are **planned commands**, not current
+  entry points. Use one process and one backend build. No per-seed agents.
+
+```bash
+out="runs/advantage-$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir "$out" && docker run --rm --network none \
+  -v "$PWD":/ws/safefilter:ro -v "$PWD/$out":/evidence \
+  -w /ws/safefilter safefilter:dev \
+  python benchmarks/advantage.py --suite mechanism --output /evidence
+```
+
+- [ ] Verify 200 paired hazard scenes and 200 paired clear controls, no
+  duplicate `(suite, scene type, seed, arm)` keys. Plot hazard seed 0 regardless of outcome: shared start, obstacle,
+  both paths, commanded speed and gap vs time. Mark first intervention and
+  contact or closest approach. Show the first counterexample by seed if any.
+  An unsafe straight-line command is deliberately easy to beat; this phase
+  cannot show superiority over a competent safety controller.
+
+## Phase 3 - Optional: compare against simple braking
+
+**How this serves the primary goal:** tests whether prediction buys anything
+over a cheap alternative, including the cost of false stops.
+
+- [ ] Extend the same runner and tests with `--suite brake`. Freeze three
+  arms: raw, threshold brake, SafeFilter. Threshold brake uses the same state
+  and discs; apply `DiffDriveBrake(model)(x)` when nearest surface gap is
+  at or below the threshold, otherwise pass the proposal. No future knowledge.
+  Test exactly at the threshold, just above it, and reset between seeds.
+- [ ] Use straight, five-second, 0.55 m/s approaches from rest. Place one
+  0.10 m radius disc 0.65-1.50 m ahead along the initial heading. Alternate
+  left/right signs within each class (positive for seed modulo 4 in {0,1},
+  negative otherwise). Half the paths intersect it (lateral offset 0-0.25 m);
+  half pass beside it (offset 0.37-0.55 m). Place the other seven far away.
+  Draw distances and offset magnitudes uniformly with `default_rng(seed)`.
+  Even seeds intersect; odd seeds pass. Verify nominal path labels geometrically.
+- [ ] On development seeds 1000-1039 only, select the brake threshold from
+  0.05, 0.10, 0.15, 0.20, 0.30 m by fewest adverse outcomes, then highest
+  clear-path completions, then smallest threshold. Save every candidate's
+  results and lock the winner. Do not tune SafeFilter on the holdout.
+- [ ] Run once on held-out seeds 2000-2199. Score intersecting paths by
+  contact or failure; score passable paths by safe completion (at least
+  2.0 m forward progress in 5 s, no contact or failure). A stop is a useful
+  response to a blocked path, not a completed trip. Include 95% intervals,
+  intervention fraction, p99 full-call time and STOP usage.
+- [ ] Report both endpoints even if they disagree. For a bounded claim of
+  improved mobility on this suite require more safe completions after
+  correction in phase 5 and no increase in observed hazard adverse counts.
+  This is **not** a statistical demonstration of safety equivalence. If the
+  brake ties or wins, report that outcome and the extra compute cost.
+
+## Phase 4 - Optional: test added value in the ROS stack
+
+**How this serves the primary goal:** distinguishes actual command corrections
+from protection provided by the rest of Nav2.
+
+- [ ] First inspect existing bags only. Follow `benchmarks/m11_summary.py:104-186`
+  for map-frame odometry and signed clearance, `benchmarks/export_ros_timing.py`
+  for bag iteration, and `ros2_ws/src/safefilter_ros/launch/tb3_trial.launch.py`
+  for routing. Check topic types, clocks, dropped samples and coverage before
+  joining messages. Compare `/cmd_vel_presafe` to the filter output **before**
+  injected delay (`/cmd_vel_safe_predelay` in filtered-delay), not just final
+  `/cmd_vel`. Corroborate with `/intervention` and inspect downstream overrides.
+- [ ] Produce `ros_pairs.csv` and per-mode intervention, missing-data,
+  clearance, travel-time and delay-exceedance tables. Test joins with shifted
+  timestamps and missing transforms. No contact messages alone prove nothing;
+  inspect non-ground contact pairs alongside D3. An intervention is not
+  evidence that a collision would otherwise have happened.
+- [ ] Only if specifically authorized, propose a **separate simulation-only**
+  stress suite: short bounded bad-command bursts upstream of the filter or
+  matched actuator lag, one factor at a time. Keep the same Nav2 Collision
+  Monitor in both arms, preserve the original 30 scenarios and thresholds,
+  use isolated Docker networking and no physical robot connections. Do not
+  change the original M11 gate or disable downstream protection.
+- [ ] Before running, commit exact new scene IDs, command bounds, onset,
+  duration, seeds, delay schedule, readiness checks, number of pairs and
+  primary outcome. Use two excluded pilot scenes to validate routing, not
+  to search for crashes. Require a clean SHA and working logging. Stop on
+  failed instrumentation or if the matched perturbation cannot be verified.
+  Retain every failed attempt; never rerun post-goal failures. A tie remains
+  inconclusive for collision reduction. Do not automatically escalate severity.
+
+## Phase 5 - Verify and report every executed phase
+
+**How this serves the primary goal:** makes the conclusion independently
+checkable, including negative results and the limits of each claim.
+
+- [ ] Build the expected seed-by-arm grid before joining results. Reject
+  duplicate outcomes and scene mismatches. Report planned, completed, contact,
+  failed, missing, and adverse totals. Missing is never safe. If an advantage
+  depends on missing or failed comparator runs, do not claim prevention.
+- [ ] For each comparison show both adverse, neither adverse, raw/comparator
+  only adverse (wins), and filter only adverse (losses). Report absolute
+  reduction `100 * (wins - losses) / planned pairs` in percentage points and the
+  analogous contact-only counts for fully observed pairs. Keep controls and
+  hazards separate. Do not count ticks as independent observations.
+- [ ] Reuse `benchmarks/stats.py:41-123`: `clopper_pearson(k,n)` for each
+  arm, `bootstrap_ci(paired_differences, np.mean, seed=0)` for the paired
+  effect, `mcnemar_exact(a,b)` on aligned boolean vectors and `holm(pvalues)`
+  over the two phase 3 endpoints. Require adjusted p < 0.05 and the stated
+  direction for superiority. Show discordant counts even for zero events;
+  a degenerate bootstrap at zero is not proof of zero risk. Phase 2 is
+  descriptive, not independent validation. Test all-tied, reversed-arm and
+  missing-seed fixtures; swapping arms must negate the effect.
+- [ ] Run the focused tests and repository lint/format checks on the new
+  files; run `git diff --check`. Verify the output tables can be rebuilt
+  from saved episodes without simulating again. Archive a file checksum
+  list, source SHA, versions and commands. Commit only reviewed code, protocol
+  and concise report; leave raw outputs in `runs/`. No push or milestone sign-off.
+- [ ] Hand back a short report: **"Under [model, commands, seeds], SafeFilter
+  changed [events/n] to [events/n] versus [baseline], at a cost of [progress,
+  timing]. [Cases where it failed or tied]. This does not establish [broader
+  claim]."** Never call finite simulation a universal proof or hardware
+  validation. A mathematical guarantee would require separate assumptions
+  and analysis of feasible starts, model error, sensing, actuator limits,
+  inter-sample motion, terminal safety and fallback behavior.

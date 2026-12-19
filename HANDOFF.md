@@ -1,11 +1,11 @@
 # SafeFilter handoff
-Updated: 2026-12-19 23:45 UTC | HEAD: e095934 | Tree: clean
+Updated: 2026-12-19 23:43 UTC | HEAD before plan: 2c959b8 | Tree: clean before planning
 Plan: docs/roadmap/EXECUTION_PLAN.md (ledger is the state)
 ## Last session
-- Done: D5 (ruled: local PC replaces workstation), D6 pilot, D7 full 120-run M11 sweep, D8 media/docs + phase D review.
+- Planning only: `docs/superpowers/plans/2026-12-20-safefilter-advantage.md` has a copy-ready prompt for another model. Exploratory comparison stopped; no result to cite. D5-D8 remain complete.
 - Blocked: none new. G1 waits for owner CLAIX data (O1).
 ## Next
-- First eligible row: E3 — 6-page technical report (`paper/`), then E4 slides, E5 video, E6 consistency/RC.
+- If asked to evaluate SafeFilter's advantage, start with phases 0-2 and 5 of the new plan. Otherwise the first release row remains E3 (report), then E4 slides, E5 video, E6 consistency/RC.
 ## Gates at HEAD
 - verify-host: 400 passed / 143 skipped | verify: not rerun (no library change) | colcon: built in runs/m11-sweep-2026-12-19/colcon | docs: ok
 ## Notes the next session must know (max 5 bullets)
