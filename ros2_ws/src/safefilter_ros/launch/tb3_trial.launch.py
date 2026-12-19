@@ -55,7 +55,7 @@ def _trial(
         )
         command_topics.append("/cmd_vel_presafe")
     if filtered and delayed:
-        command_topics.append("/cmd_vel_presafe_delayed")
+        command_topics.append("/cmd_vel_safe_predelay")
 
     contact_topics: list[str] = []
     contact_actions: list[TimerAction | RegisterEventHandler] = []

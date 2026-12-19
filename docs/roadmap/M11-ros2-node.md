@@ -49,8 +49,10 @@ actuator delay; scheduling and queue ordering can push it beyond the sampled
 40–80 ms range. Dropped commands do not produce a delay sample.
 The current ROS node constructs a nominal filter **without** estimator,
 latency or ensemble tightening modules. Supplying odometry covariance does not
-enable those modules. In delayed modes the injector delays the proposal before
-the filter, not an already-filtered command on its way to the actuator.
+enable those modules. In filtered-delay mode the injector delays the filter's
+`/cmd_vel_safe_predelay` output. In unfiltered-delay mode it delays the
+smoother's `/cmd_vel_presafe` proposal directly. In either delayed mode its
+output is `/cmd_vel_smoothed`, the stock Collision Monitor input.
 Filtered trial bags also include `/safefilter/tick_duration_s`: monotonic time
 spent in each filter timer callback through command and tube publication. It
 includes watchdog ticks but excludes executor scheduling, separate costmap

@@ -11,6 +11,7 @@ _TOPICS = {
     "/cmd_vel_smoothed",
     "/cmd_vel_presafe",
     "/cmd_vel_presafe_delayed",
+    "/cmd_vel_safe_predelay",
 }
 
 

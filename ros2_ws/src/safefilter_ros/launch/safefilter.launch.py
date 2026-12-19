@@ -8,7 +8,7 @@ from launch_ros.substitutions import FindPackageShare
 
 
 def generate_launch_description() -> LaunchDescription:
-    """Launch the filter, optionally delaying the smoother's commands."""
+    """Launch the optional filter and command delay in actuator order."""
     args = [
         DeclareLaunchArgument("enable_stamped_cmd_vel", default_value="false"),
         DeclareLaunchArgument("use_sim_time", default_value="false"),
@@ -35,7 +35,7 @@ def generate_launch_description() -> LaunchDescription:
     delay = LaunchConfiguration("inject_delay")
     filtering = LaunchConfiguration("enable_filter")
     input_topic = "/cmd_vel_presafe"
-    delayed_topic = "/cmd_vel_presafe_delayed"
+    predelay_topic = "/cmd_vel_safe_predelay"
     output_topic = "/cmd_vel_smoothed"
     return LaunchDescription(
         [
@@ -50,8 +50,8 @@ def generate_launch_description() -> LaunchDescription:
                     {"seed": ParameterValue(LaunchConfiguration("delay_seed"), value_type=int)},
                 ],
                 remappings=[
-                    ("~/input", input_topic),
-                    ("~/output", IfElseSubstitution(filtering, delayed_topic, output_topic)),
+                    ("~/input", IfElseSubstitution(filtering, predelay_topic, input_topic)),
+                    ("~/output", output_topic),
                     ("~/delay_s", "/safefilter/delay_s"),
                 ],
             ),
@@ -62,8 +62,8 @@ def generate_launch_description() -> LaunchDescription:
                 condition=IfCondition(filtering),
                 parameters=params,
                 remappings=[
-                    ("~/cmd_in", IfElseSubstitution(delay, delayed_topic, input_topic)),
-                    ("~/cmd_out", output_topic),
+                    ("~/cmd_in", input_topic),
+                    ("~/cmd_out", IfElseSubstitution(delay, predelay_topic, output_topic)),
                     ("~/odom", LaunchConfiguration("odom_topic")),
                     ("~/costmap", "/local_costmap/costmap"),
                     ("~/intervention", "/intervention"),

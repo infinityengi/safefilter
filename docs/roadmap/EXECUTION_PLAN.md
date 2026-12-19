@@ -82,7 +82,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked-owner`, `blocked-data`, `
 | C3 | Lap suite config with realistic step budget | B5 | local | done | Docker `make test` on lap measurement and merge blocks: 14 passed; Hydra resolves two laps at 20 ms with 56,300/59,700 steps. |
 | C4 | Failure-replay tool (`benchmarks/replay_episode.py`) | B5 | local | done | Docker `test_final_smoke.py`, `test_lap_measurement.py`, `test_safe_gym.py`: 24 passed; renamed episode-1 manifest replays byte-identical main Parquet with trace rows 2–4. Historical failure manifests remain G1. |
 | C5 | M6 statistical-target decision memo; phase C review | C1–C4 | local | done | Strict docs build: No issues found. D45 proposed; O6 remains owner-only. Phase C review (`0bfa805..7930b53`): one finding adjudicated below, no accepted code changes. |
-| D1 | Post-filter actuator-delay routing | B5 | local | todo | |
+| D1 | Post-filter actuator-delay routing | B5 | local | done | Old graph failed the filtered-delay case; fresh Jazzy colcon gate: 25 tests, 0 errors/failures/skips (`runs/d1-colcon.dllyr4`). |
 | D2 | Deterministic 30-scenario generator | D1 | local | todo | |
 | D3 | Clearance/collision metric from odometry + geometry | D2 | local | todo | |
 | D4 | Sweep runner + summary table | D3 | local | todo | |
@@ -254,11 +254,11 @@ runs after that decision and does not need a second supervisor.
 
 ### D1: Post-filter actuator-delay routing
 **Files:** `ros2_ws/src/safefilter_ros/launch/safefilter.launch.py:35-70`, launch tests.
-- [ ] Target graph — filtered-delay: smoother → `/cmd_vel_presafe` → filter → `/cmd_vel_safe_predelay`
+- [x] Target graph — filtered-delay: smoother → `/cmd_vel_presafe` → filter → `/cmd_vel_safe_predelay`
       → `delay_injector` → `/cmd_vel_smoothed`. unfiltered-delay: `/cmd_vel_presafe` → injector →
       `/cmd_vel_smoothed`. Non-delay modes unchanged.
-- [ ] Failing launch-description test asserting these remappings for all four modes; implement; colcon gate green.
-- [ ] Update M11 card "Pitfalls" text (the "injector delays the proposal before the filter" sentence). Commit.
+- [x] Failing launch-description test asserting these remappings for all four modes; implement; colcon gate green.
+- [x] Update M11 card "Pitfalls" text (the "injector delays the proposal before the filter" sentence). Commit.
 
 ### D2: Scenario generator
 - [ ] `ros2_ws/src/safefilter_ros/safefilter_ros/scenarios.py`: `make_scenarios(n: int = 30, seed: int = 2026) -> list[Scenario]`,
