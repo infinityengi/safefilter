@@ -162,7 +162,7 @@ global registries.
 | `models/` | double integrator, pendulum, kinematic + dynamic single-track (linear / Pacejka tyres, low-speed blend), differential drive; `track.py` TUMFTM loader + C² spline + Frenet | M1–M3, M11 |
 | `constraints/` | box / half-space with gradients, track corridor, terminal sets + sampled invariance check | M1–M3 |
 | `solvers/` | `acados_backend.py` (production), `casadi_backend.py` (IPOPT reference, CI without acados) | M1 |
-| `backup/` | supervisor state machine, shifted-plan + feedback, centreline LQR brake, e-stop | M1, M3 |
+| `backup/` | supervisor state machine, stored-plan replay, centreline brake, e-stop | M1, M3 |
 | `estimation/` | EKF (racing), delay buffer + latency quantile tracker | M2, M8 |
 | `uncertainty/` | NumPy ensemble inference, UPSi certainty, conformal / isotonic calibration | M6–M7 |
 | `tightening/` | L0/L1 schedules, covariance propagation (L2), latency + estimator margins, combination | M7–M8 |
@@ -308,10 +308,11 @@ estimate loss it commands zero force and zero steering rather than hold a signed
 force after the car may have changed direction. This does not guarantee a
 physical stop without a usable estimate. The ROS freshness watchdog is separate:
 it publishes zero Twist and requests a filter reset; a filter STOP by itself
-does not reset recovery history. The core filter's `BACKUP_TAIL` replay
-currently applies no feedback correction to the stored input.
+does not reset recovery history.
 
-Log every transition with a `ReasonCode`. acados v0.6.1 status codes (verified): 0 success,
+`BACKUP_TAIL` replays stored inputs; no feedback term is implemented.
+
+Callers can record transitions using `ReasonCode`. acados v0.6.1 status codes (verified): 0 success,
 1 NaN detected, 2 max iter, 3 min step, 4 QP failure, 5 ready (not solved), 6 unbounded,
 7 timeout, 8 QP scaling bounds not satisfied, 9 infeasible. Mapping: skill `acados-ocp`.
 
