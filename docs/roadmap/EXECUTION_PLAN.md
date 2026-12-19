@@ -73,7 +73,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked-owner`, `blocked-data`, `
 | A1 | Green baseline gates | A0 | local | done | Locked `uv sync` succeeded; `UV_NO_SYNC=1 make verify-host`: 376 passed, 141 skipped; `make verify`: 493 passed, 24 skipped, 6 known warnings; `make docker-build-ros` + fresh colcon gate: 21 tests, 0 errors/failures/skips (`runs/a1-colcon.Hkfof7`); `zensical build --strict`: No issues found; `git diff --check` clean. |
 | A2 | Correct architecture diagram and README details | A1 | local | done | CairoSVG render visually checked; `uv run --no-sync zensical build --strict`: No issues found. Phase A review (`9d0f184..3a837f2`): no actionable findings. |
 | B1 | Verify missing-seed accounting (Release Phase 1.1) | A1 | local | done | `make test ARGS='tests/unit/test_stats.py tests/unit/test_summarize_runs.py tests/unit/test_merge_blocks.py'`: 41 passed; regression exercises both JSON and Parquet caches, the latter with no raw step log. |
-| B2 | Clean-clone demo + ensemble preflight (1.2) | A1 | local | todo | |
+| B2 | Clean-clone demo + ensemble preflight (1.2) | A1 | local | done | Clean clone at `c7b5660`, `make bench` with `final_smoke` B0/B2: 2 episodes and 16 steps each, B2 0 solver failures (`runs/b2-clean-clone-c7b5660`); ensemble preflight: 6 passed. |
 | B3 | Pages workflow allows manual deploy on main (1.3, code only) | A1 | local | todo | |
 | B4 | Emergency STOP contract tests (Release Phase 2) | A1 | local | todo | |
 | B5 | Config NaN guards + BACKUP_TAIL spec note; phase B review | B1–B4 | local | todo | |
@@ -173,10 +173,10 @@ and ticks the matching checkbox in `RELEASE_PLAN.md`**.
       (c) cached `episodes.parquet`. Add any missing case to `tests/unit/test_stats.py`. Tick 1.1.
 
 ### B2: Clean-clone demo + preflight
-- [ ] `rm -rf /tmp/sf-clean && git clone -q . /tmp/sf-clean && cd /tmp/sf-clean && make bench ARGS='benchmarks/run_mc.py experiment=final_smoke experiment.variants=[B0_no_filter,B2_nominal_psf]'`
+- [x] `clone=$(mktemp -d /tmp/sf-clean.XXXXXX) && git clone -q . "$clone" && make -C "$clone" bench ARGS='benchmarks/run_mc.py experiment=final_smoke experiment.variants=[B0_no_filter,B2_nominal_psf]'`
       → each `runs/final_smoke/<variant>/smoke_summary.json` reports 2 episodes, 16 steps; B2 0 solver failures.
-- [ ] Tests exist for `_preflight_ensembles` (`benchmarks/run_mc.py:419`): missing file, wrong digest,
-      valid file. Add missing ones. Tick 1.2. Delete `/tmp/sf-clean`.
+- [x] Tests exist for `_preflight_ensembles` (`benchmarks/run_mc.py:419`): missing file, wrong digest,
+      valid file. Add missing ones. Tick 1.2. Preserve run evidence and remove the temporary clone.
 
 ### B3: Pages workflow
 - [ ] `.github/workflows/docs.yml:31` → `if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'`.
