@@ -74,7 +74,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked-owner`, `blocked-data`, `
 | A2 | Correct architecture diagram and README details | A1 | local | done | CairoSVG render visually checked; `uv run --no-sync zensical build --strict`: No issues found. Phase A review (`9d0f184..3a837f2`): no actionable findings. |
 | B1 | Verify missing-seed accounting (Release Phase 1.1) | A1 | local | done | `make test ARGS='tests/unit/test_stats.py tests/unit/test_summarize_runs.py tests/unit/test_merge_blocks.py'`: 41 passed; regression exercises both JSON and Parquet caches, the latter with no raw step log. |
 | B2 | Clean-clone demo + ensemble preflight (1.2) | A1 | local | done | Clean clone at `c7b5660`, `make bench` with `final_smoke` B0/B2: 2 episodes and 16 steps each, B2 0 solver failures (`runs/b2-clean-clone-c7b5660`); ensemble preflight: 6 passed. |
-| B3 | Pages workflow allows manual deploy on main (1.3, code only) | A1 | local | todo | |
+| B3 | Pages workflow allows manual deploy on main (1.3, code only) | A1 | local | done | `yaml.safe_load` parsed the workflow; deploy condition permits push/manual on main only. Deployment and HTTP verification are O2. |
 | B4 | Emergency STOP contract tests (Release Phase 2) | A1 | local | todo | |
 | B5 | Config NaN guards + BACKUP_TAIL spec note; phase B review | B1–B4 | local | todo | |
 | C1 | Full-call deadline goes to the supervisor | B5 | local | todo | |
@@ -179,9 +179,9 @@ and ticks the matching checkbox in `RELEASE_PLAN.md`**.
       valid file. Add missing ones. Tick 1.2. Preserve run evidence and remove the temporary clone.
 
 ### B3: Pages workflow
-- [ ] `.github/workflows/docs.yml:31` → `if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'`.
+- [x] `.github/workflows/docs.yml:31` → `if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'`.
       PRs stay build-only. Validate: `uv run --with pyyaml python -c "import yaml;yaml.safe_load(open('.github/workflows/docs.yml'))"`.
-- [ ] Deploy + HTTP 200 check is owner item O2. Set B3 `done` for the code part.
+- [x] Deploy + HTTP 200 check is owner item O2. Set B3 `done` for the code part.
 
 ### B4: Emergency STOP contract
 - [ ] Confirm command-value (not only mode) assertions exist; add missing ones:

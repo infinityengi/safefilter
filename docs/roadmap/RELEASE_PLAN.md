@@ -49,7 +49,8 @@ GitHub returned no milestone objects or open issues. `docs/roadmap/STATUS.md:7-2
    - [x] Give `README.md` and `docs/GETTING_STARTED.md` an artifact-free first run. This command's Python entry point worked in a clean clone with the synthetic circle: `make bench ARGS='benchmarks/run_mc.py experiment=final_smoke experiment.variants=[B0_no_filter,B2_nominal_psf]'`. Expect two episodes and 16 steps per variant, zero B2 failures. This checks wiring, not safety.
    - [x] Add explicit artifact preflight before starting a weighted suite in `benchmarks/run_mc.py:454-517`. Explain how to obtain or build and verify real weights; never silently substitute fixtures in evidence runs. Check missing, wrong-digest and valid artifacts; re-run the documented examples from a clean clone.
 3. **Pages.** [Push deploy](https://github.com/infinityengi/safefilter/actions/runs/50380924943) failed 404; [manual build](https://github.com/infinityengi/safefilter/actions/runs/50381626768) skipped deploy because `.github/workflows/docs.yml:31` permits pushes only. Pages now reports `build_type=workflow`.
-   - [ ] Cheapest route with owner approval: retry the failed deploy on trusted main. If manual deployment is desired, explicitly allow `workflow_dispatch` **only on main** alongside pushes. PRs and other refs must stay build-only. Verify successful deploy job and HTTP 200 with expected content at the site root and results page, not just a green workflow. Do not publish from an offline agent.
+   - [x] Allow `workflow_dispatch` **only on main** alongside pushes. PRs and other refs stay build-only.
+   - [ ] Owner item O2: verify successful deploy and HTTP 200 with expected content at the site root and results page. Do not publish from an offline agent.
 
 ## Phase 2 — Separate emergency STOP from terminal control
 
