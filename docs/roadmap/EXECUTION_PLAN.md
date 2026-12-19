@@ -86,7 +86,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked-owner`, `blocked-data`, `
 | D2 | Deterministic 30-scenario generator | D1 | local | done | Determinism and distances: `test_scenarios.py` passed; all 60 endpoints lie in free cells with five-cell padding in the installed `nav2_bringup/maps/tb3_sandbox.pgm`. |
 | D3 | Clearance/collision metric from odometry + geometry | D2 | local | done | `pytest -q tests/unit/test_m11_clearance.py`: 2 passed. Waffle disc radius 0.24 m bounds the offset chassis in `/opt/ros/jazzy/share/nav2_minimal_tb3_sim/urdf/gz_waffle.sdf.xacro`. |
 | D4 | Sweep runner + summary table | D3 | local | done | `UV_NO_SYNC=1 make verify-host`: 395 passed, 143 skipped; ROS `colcon test --packages-select safefilter_ros`: 27 passed; focused M11 tests: 11 passed. |
-| D5 | Workstation setup | D4 | workstation | todo | |
+| D5 | Workstation setup | D4 | workstation | blocked-agent | Workstation clone is at `86121a0`. Default `make docker-build-ros` and a `docker build --network=host` retry both failed fetching Ubuntu/ROS apt indexes (`Connection failed` / `Temporary failure resolving packages.ros.org`); apt then reports no `python3-venv` candidate. Host curl works through its proxy; build needs Docker proxy/network configuration. |
 | D6 | Pilot: 1 scenario × 4 modes | D5 | workstation | todo | |
 | D7 | Full M11 sweep: 30 × 4 | D6 | workstation | todo | |
 | D8 | Demo 2 media + M11 docs; phase D review | D7 | local | todo | |
