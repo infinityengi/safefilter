@@ -402,3 +402,26 @@ none
 - **Replay animations & trade-off plots (`benchmarks/make_media.py`):** `hero.gif` + `violations_vs_interventions.svg` for `spielberg` (`s = 280–530 m`), `hockenheim` (`s = 170–420 m`), and `shock` (`s = 260–510 m`) under `runs/claix_final_archive/media/<suite>/`.
 - **CLAIX permanent backups (`$HOME/safefilter_backup/`):** raw & merged Parquets/manifests (`runs/`), pre-D43 archive (`runs_pre_d43/`), M5 checkpoints & eval (`policies/`, `m5_eval/`), M6 ensemble (`ensemble/`), and SLURM/environment audit (`audit/`).
 - **Previously reported local archive paths (absent in this checkout):** `runs/claix_final_archive/`, `runs/claix_d43_summaries/`, `runs/claix_pre_d43_summaries/`, `runs/claix_batch1_summaries/m8_evidence/`, `runs/claix_m5_m6/`, and `runs/CLAIX_HANDOFF.md`. These locations are references, not proof of local availability.
+
+## 8. M11 ROS 2 Gazebo trials (simulation, local PC)
+
+Run 2026-12-19/20 on the local PC in `safefilter:jazzy-sim` (`74fb52246c5c`), source `aa4cc32` (first pass) and
+`d57b063` (resume; only the sweep's retry rule changed, ROS code identical). 30 deterministic TurtleBot3 Waffle
+scenarios × 4 modes; delayed modes inject 40–80 ms. Output: `runs/m11-sweep-2026-12-19/` (ignored; MCAP bags,
+manifests, `trials/summary.{csv,md}`). Simulation only — not hardware validation.
+
+| Mode | Attempts | Goals | Failed attempts (all pre-goal) | D3 collisions | Min clearance (m) | Node rate (Hz) | Tick p99 (ms) | Delay p50/p99 (ms) | Delay samples outside 40–80 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| unfiltered | 36 | 30 | 6 | 0 | 0.032 | – | – | – | – |
+| filtered | 35 | 30 | 5 | 0 | 0.047 | 49.97 | 3.19 | – | – |
+| unfiltered-delay | 35 | 30 | 5 | 0 | 0.064 | – | – | 60.4/80.3 | 138/8,401 |
+| filtered-delay | 31 | 30 | 1 | 0 | 0.058 | 50.01 | 3.59 | 60.6/80.2 | 537/40,251 (max 83.6) |
+
+All 18 failed attempts timed out before a goal was sent (13 MCAP-subscription, 3 Nav2-ready, 2 navigator-activate);
+the sweep retried such pairs up to three times and every attempt is retained and counted.
+
+**Gate (M11 card):** filtered 0 collisions — **met**; tick p99 < 12 ms — **met**; node ≥ 50 Hz — **missed** for
+`filtered` (mean 49.97 Hz), met for `filtered-delay`; unfiltered collisions/grazes — **not observed** (0 D3
+collisions; minimum clearance 0.032 m), so these scenarios do not demonstrate a filtered-vs-unfiltered collision
+contrast. Delay samples slightly exceed the 80 ms bound (max 83.6 ms). Replay: `docs/assets/gazebo_replay.gif`
+(scenario 0, filtered).
