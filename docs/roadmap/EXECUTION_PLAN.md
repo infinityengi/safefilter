@@ -75,7 +75,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked-owner`, `blocked-data`, `
 | B1 | Verify missing-seed accounting (Release Phase 1.1) | A1 | local | done | `make test ARGS='tests/unit/test_stats.py tests/unit/test_summarize_runs.py tests/unit/test_merge_blocks.py'`: 41 passed; regression exercises both JSON and Parquet caches, the latter with no raw step log. |
 | B2 | Clean-clone demo + ensemble preflight (1.2) | A1 | local | done | Clean clone at `c7b5660`, `make bench` with `final_smoke` B0/B2: 2 episodes and 16 steps each, B2 0 solver failures (`runs/b2-clean-clone-c7b5660`); ensemble preflight: 6 passed. |
 | B3 | Pages workflow allows manual deploy on main (1.3, code only) | A1 | local | done | `yaml.safe_load` parsed the workflow; deploy condition permits push/manual on main only. Deployment and HTTP verification are O2. |
-| B4 | Emergency STOP contract tests (Release Phase 2) | A1 | local | todo | |
+| B4 | Emergency STOP contract tests (Release Phase 2) | A1 | local | done | Docker `make test` on diff-drive, centreline brake and filter tightening: 44 passed including D43; ROS zero Twist and recovery history covered by A1 colcon. |
 | B5 | Config NaN guards + BACKUP_TAIL spec note; phase B review | B1–B4 | local | todo | |
 | C1 | Full-call deadline goes to the supervisor | B5 | local | todo | |
 | C2 | Hard-infeasibility metric (status 4 or 9) | B5 | local | todo | |
@@ -184,7 +184,7 @@ and ticks the matching checkbox in `RELEASE_PLAN.md`**.
 - [x] Deploy + HTTP 200 check is owner item O2. Set B3 `done` for the code part.
 
 ### B4: Emergency STOP contract
-- [ ] Confirm command-value (not only mode) assertions exist; add missing ones:
+- [x] Confirm command-value (not only mode) assertions exist; add missing ones:
       `tests/unit/test_diffdrive_casadi.py`: STOP returns `[0.0, 0.0]` on every STOP tick for stale
       estimate, NaN input, low certainty, solver status 1; recovery to NOMINAL only after 3 good solves;
       TERMINAL still returns `backup(x)` feedback. Use the reproducer in RELEASE_PLAN Phase 2
@@ -192,8 +192,8 @@ and ticks the matching checkbox in `RELEASE_PLAN.md`**.
       state `[0,0,0,.2,.1]`, proposal `[.2,.1]`, ages `[0,1,0,0,0]`) — STOP ticks must not equal `[-0.26, -0.65119]`.
       `tests/unit/test_centreline_brake.py`: racing STOP at `n=1`, `vx=4`, zero curvature has steering `0.0`
       and braking force ≤ 0; never reverses (vx stays ≥ 0 over a 2 s rollout).
-- [ ] `ros2_ws/.../test_watchdogs_launch.py` or `test_safefilter_node.py`: a STOP result publishes zero Twist.
-- [ ] D43 regression (60 ms delayed braking) stays green. Tick Phase 2 checkbox 1–2.
+- [x] `ros2_ws/.../test_watchdogs_launch.py` or `test_safefilter_node.py`: a STOP result publishes zero Twist.
+- [x] D43 regression (60 ms delayed braking) stays green. Tick Phase 2 checkbox 1–2.
 
 ### B5: Config guards, BACKUP_TAIL note, phase review
 - [ ] `tests/unit/test_smoke.py::test_config_rejects_invalid_values` covers NaN for `dt_fine`, `dt_coarse`,

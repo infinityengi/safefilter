@@ -67,6 +67,18 @@ def test_emergency_brakes_without_centreline_steering():
         np.testing.assert_allclose(brake.emergency_stop(x), [expected_force, 0.0])
 
 
+def test_straight_emergency_braking_never_reverses():
+    brake = CentrelineBrake(lambda _: 0.0, brake_force_n=2500.0, steer_limit_rad=0.45)
+    model = FrenetBicycle()
+    x = np.array([0.0, 1.0, 0.0, 4.0, 0.0, 0.0])
+    for _ in range(400):
+        action = brake.emergency_stop(x)
+        assert action[0] <= 0.0
+        assert action[1] == 0.0
+        x = model.step(x, action, 0.005)
+        assert x[3] >= 0.0
+
+
 @pytest.mark.parametrize("emergency", [False, True])
 def test_brake_settles_to_standstill_under_60ms_delay_without_reverse_creep(emergency):
     plant = RacingPlant(PlantParams(mass_kg=1062.5, friction=0.65))
