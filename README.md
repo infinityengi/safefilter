@@ -78,12 +78,14 @@ On the 300-episode `m8_evidence` suite (2,000 steps/episode on Spielberg), `M_fu
 
 ## Architecture
 
-![safefilter architecture: planner and estimator feed SafetyFilter.filter (delay compensation, ensemble, tightening, acados solver, backup supervisor), which sends u_safe to the plant](docs/assets/architecture.svg)
+![safefilter architecture: planner and estimator feed the filter, which returns a command and diagnostics to its caller](docs/assets/architecture.svg)
 
-1. **Delay compensation:** replays buffered commands over the measured/estimated actuation delay.
-2. **Residual ensemble + certainty gate:** 5-member MLP exported to pure NumPy (no `torch` in the control loop) with split-conformal calibration (`0.952` joint Bonferroni coverage) and a UPSi-style certainty gate.
+1. **Delay compensation:** the racing estimation wrapper can replay buffered commands before calling the filter.
+2. **Residual ensemble + certainty gate:** 5-member MLP ensemble exported to pure NumPy (no `torch` in the control loop), with a UPSi-style certainty gate and split-conformal calibration (historical joint coverage `0.952`; the M6 per-dimension gate was missed and wet-surface certainty rose — see [results](docs/results.md)).
 3. **Per-stage constraint tightening:** combines learned residual spread, residual latency margin, and propagated EKF covariance into per-stage corridor bounds.
-4. **acados SQP-RTI solver + backup supervisor:** warm-starts and shifts the nominal OCP; on solver failure, deadline miss, or low certainty, falls back through `BACKUP_TAIL -> TERMINAL -> STOP`.
+4. **acados SQP-RTI solver + backup supervisor:** shifts the nominal solution and selects a fallback on solver failure, solver deadline miss, or low certainty. TERMINAL uses feedback; STOP uses the emergency action (straight braking for racing, zero Twist for differential drive).
+
+The ROS 2 node uses the nominal PSF without ensemble, latency, or estimator tightening. The benchmark caller logs `StepRecord` to Parquet.
 
 ## One-command demos
 

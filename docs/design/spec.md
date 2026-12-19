@@ -102,18 +102,30 @@ for the toy systems; `passthrough_tol` in `FilterConfig`).
 
 ```text
 planner ──u_plan──┐      estimator ──x̂, P, t_meas──┐
+                  │      (optional caller-side delay compensation)
                   ▼                                ▼
-┌─────────────────────────── SafetyFilter.filter ────────────────────────────┐
-│ 0. Input checks (NaN, staleness)  ──fail──► STOP                            │
-│ 1. DelayCompensator: replay committed inputs over τ̂ → x_0, Σ_0             │
-│ 2. Uncertainty: ensemble on previous (shifted) plan → Σ̄, Σ̂, certainty c   │
-│ 3. TighteningEngine: covariance propagation → margins m[i, j]              │
-│ 4. SolverBackend (acados SQP-RTI + HPIPM): update p/bounds, solve          │
-│ 5. BackupSupervisor: trust check → NOMINAL | BACKUP_TAIL | TERMINAL | STOP │
-│ 6. Logger: StepRecord into preallocated ring buffer → Parquet               │
-└────────────────────────────────────┬───────────────────────────────────────┘
-                                     ▼ u_safe → simulator / ROS 2 node
+┌────────────────────────── SafetyFilter.filter ───────────────────────────┐
+│ 0. Input checks: NaN or stale estimate → skip solve, go to supervisor     │
+│ 1. Optional ensemble on shifted plan → residual spread and certainty     │
+│ 2. Optional tightening modules → per-stage margins m[i, j]               │
+│ 3. SolverBackend (acados SQP-RTI + HPIPM): update p/bounds, solve          │
+│ 4. BackupSupervisor → NOMINAL | BACKUP_TAIL | TERMINAL | STOP             │
+│    TERMINAL: backup(x); STOP: backup.emergency_stop(x)                    │
+└──────────────────────────────────┬───────────────────────────────────────┘
+                                   ▼ FilterResult
+             u_safe → simulator or ROS 2 node: nominal PSF (no tightening)
+             caller (benchmarks) logs StepRecord → Parquet
 ```
+
+For invalid or stale input, `BackupSupervisor.update(estimate_stale=…,
+nan_detected=…)` selects STOP without solving. Recovery requires
+`recover_after_k_solves` consecutive good solves. The supervisor currently
+checks the solver's `solve_time_s`, not the full filter call. For the racing
+and differential-drive controllers, STOP uses straight braking or zero
+Twist, respectively, instead of TERMINAL feedback (see §8).
+
+The ROS 2 node uses the nominal PSF without ensemble, latency, or estimator
+tightening. The benchmark caller, not the filter, writes the `StepRecord`.
 
 The same flow as a figure, [`docs/assets/architecture.svg`](../assets/architecture.svg)
 (hand-written SVG; reuse it in the README, the report and the slides):

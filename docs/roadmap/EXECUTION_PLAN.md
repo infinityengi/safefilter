@@ -71,7 +71,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked-owner`, `blocked-data`, `
 |---|---|---|---|---|---|
 | A0 | Baseline commit of prior work + this plan | — | local | done | Baseline `e22f0e3`; plan committed next. |
 | A1 | Green baseline gates | A0 | local | done | Locked `uv sync` succeeded; `UV_NO_SYNC=1 make verify-host`: 376 passed, 141 skipped; `make verify`: 493 passed, 24 skipped, 6 known warnings; `make docker-build-ros` + fresh colcon gate: 21 tests, 0 errors/failures/skips (`runs/a1-colcon.Hkfof7`); `zensical build --strict`: No issues found; `git diff --check` clean. |
-| A2 | Correct architecture diagram and README details | A1 | local | todo | |
+| A2 | Correct architecture diagram and README details | A1 | local | done | CairoSVG render visually checked; `uv run --no-sync zensical build --strict`: No issues found. |
 | B1 | Verify missing-seed accounting (Release Phase 1.1) | A1 | local | todo | |
 | B2 | Clean-clone demo + ensemble preflight (1.2) | A1 | local | todo | |
 | B3 | Pages workflow allows manual deploy on main (1.3, code only) | A1 | local | todo | |
@@ -141,23 +141,23 @@ dependency is limited to the message package; the full Nav2 stack remains sim-on
 **Files:** `docs/design/spec.md` §3 (ASCII diagram + text), `docs/assets/architecture.svg`,
 `README.md` "Architecture" section, `docs/index.md` if it repeats the claims.
 Verified mismatches to fix (code is the truth; do not change code here):
-- [ ] Stage 6 "Logger" is drawn inside `SafetyFilter.filter`; `filter.py` does no logging.
+- [x] Stage 6 "Logger" is drawn inside `SafetyFilter.filter`; `filter.py` does no logging.
       `StepRecord` is written by the caller (`benchmarks/run_mc.py` via `src/safefilter/logging.py`).
       Move the logger outside the filter box, labelled "caller (benchmarks) logs StepRecord → Parquet".
-- [ ] The ROS 2 node builds `SafetyFilter(model, backend, DiffDriveBrake(model), config=config)`
+- [x] The ROS 2 node builds `SafetyFilter(model, backend, DiffDriveBrake(model), config=config)`
       (`safefilter_node.py:69`) with **no** tightening modules. Label the ROS 2 output path
       "ROS 2 node: nominal PSF (no ensemble/latency/estimator tightening)".
-- [ ] Stage 0: input failure goes to `BackupSupervisor.update(estimate_stale=…, nan_detected=…)`
+- [x] Stage 0: input failure goes to `BackupSupervisor.update(estimate_stale=…, nan_detected=…)`
       which yields STOP; recovery needs `recover_after_k_solves` good solves. Say so.
-- [ ] Deadline: the supervisor receives `solve_time_s` (solve only). Until C1 lands, README
+- [x] Deadline: the supervisor receives `solve_time_s` (solve only). Until C1 lands, README
       "deadline miss" must say "solver deadline miss". (C1 updates this text again.)
-- [ ] STOP output: draw/describe STOP as `backup.emergency_stop(x)` (zero Twist / straight
+- [x] STOP output: draw/describe STOP as `backup.emergency_stop(x)` (zero Twist / straight
       braking), distinct from TERMINAL `backup(x)`.
-- [ ] README feature list: replace "split-conformal calibration (0.952 joint Bonferroni
+- [x] README feature list: replace "split-conformal calibration (0.952 joint Bonferroni
       coverage)" with "split-conformal calibration (historical joint coverage 0.952; the M6
       per-dimension gate was missed and wet-surface certainty rose — see results)".
       Verify the "5-member" count against `configs/` ensemble settings; fix if different.
-- [ ] Render check: `uv run --with cairosvg python -c "import cairosvg; cairosvg.svg2png(url='docs/assets/architecture.svg', write_to='/tmp/arch.png')"`
+- [x] Render check: `uv run --with cairosvg python -c "import cairosvg; cairosvg.svg2png(url='docs/assets/architecture.svg', write_to='/tmp/arch.png')"`
       then view `/tmp/arch.png`. Docs gate passes. Commit "docs: correct architecture diagram".
 
 ## Phase B — verify work already in the tree, then tick it
