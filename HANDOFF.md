@@ -1,5 +1,5 @@
 # SafeFilter handoff
-Updated: 2026-12-19 21:19 UTC | HEAD: 941bd5e | Tree: clean
+Updated: 2026-12-19 21:19 UTC | HEAD: ba8d2a1 | Tree: clean
 Plan: docs/roadmap/EXECUTION_PLAN.md (ledger is the state)
 ## Last session
 - Done: D4, E1, E2; pendrive package checksum verified (50 files).
