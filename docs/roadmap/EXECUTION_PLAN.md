@@ -81,7 +81,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked-owner`, `blocked-data`, `
 | C2 | Hard-infeasibility metric (status 4 or 9) | B5 | local | done | Docker `make test` on stats, summary, merge and figures: 47 passed. Raw and summarized logs both report 2/5 hard-infeasible, one other nonzero status, and missing seed 43 separately. |
 | C3 | Lap suite config with realistic step budget | B5 | local | done | Docker `make test` on lap measurement and merge blocks: 14 passed; Hydra resolves two laps at 20 ms with 56,300/59,700 steps. |
 | C4 | Failure-replay tool (`benchmarks/replay_episode.py`) | B5 | local | done | Docker `test_final_smoke.py`, `test_lap_measurement.py`, `test_safe_gym.py`: 24 passed; renamed episode-1 manifest replays byte-identical main Parquet with trace rows 2–4. Historical failure manifests remain G1. |
-| C5 | M6 statistical-target decision memo; phase C review | C1–C4 | local | todo | |
+| C5 | M6 statistical-target decision memo; phase C review | C1–C4 | local | in-progress | |
 | D1 | Post-filter actuator-delay routing | B5 | local | todo | |
 | D2 | Deterministic 30-scenario generator | D1 | local | todo | |
 | D3 | Clearance/collision metric from odometry + geometry | D2 | local | todo | |
@@ -349,7 +349,7 @@ as `total_time_s`; preserve STOP on a nonfinite solver time separately.
 | O3 | Colab "Run All" on the notebook; record link | M10 |
 | O4 | Qualified controls review of STOP/TERMINAL/BACKUP_TAIL behaviour | M7/M11 claims |
 | O5 | Milestone sign-off (`done`) and any version tag | release |
-| O6 | Decide D45 (M6 coverage target) | M6 |
+| O6 | Decide [D45](../design/decisions.md#d45-proposed-owner-decides-m6-coverage-target) (M6 coverage target) | M6 |
 | O7 | Approve final report/slides/video for publication | M12 |
 
 ## HANDOFF.md template (overwrite, ≤ 60 lines)
