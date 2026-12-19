@@ -9,6 +9,25 @@ pytestmark = pytest.mark.bench
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def test_lap_suite_resolves_predeclared_budgets() -> None:
+    pytest.importorskip("gymnasium")
+    from hydra import compose, initialize_config_dir
+
+    from safefilter.sim.racing_env import DynamicFialaVehicleEnv
+
+    with initialize_config_dir(config_dir=str(ROOT / "configs"), version_base=None):
+        cfg = compose(config_name="config", overrides=["experiment=lap_suite"])
+    assert DynamicFialaVehicleEnv.control_dt_s == pytest.approx(0.02)
+    assert list(cfg.experiment.core_suites) == ["spielberg", "hockenheim"]
+    assert sum(cfg.experiment.suites[key].episodes for key in cfg.experiment.core_suites) == (
+        cfg.experiment.episodes
+    )
+    for track, steps in (("spielberg", 56_300), ("hockenheim", 59_700)):
+        suite = cfg.experiment.suites[track]
+        assert suite.laps == 2
+        assert suite.max_steps == steps
+
+
 @pytest.fixture
 def run_lap_suite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str, int], Path]:
     pytest.importorskip("gymnasium")

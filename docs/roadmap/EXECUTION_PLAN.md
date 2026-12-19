@@ -79,7 +79,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked-owner`, `blocked-data`, `
 | B5 | Config NaN guards + BACKUP_TAIL spec note; phase B review | B1–B4 | local | done | `make test ARGS='tests/unit/test_smoke.py -k config_rejects'`: 19 passed; strict docs build: No issues found. Phase B review (`3a837f2..1b0cc0a`): no actionable findings. |
 | C1 | Full-call deadline goes to the supervisor | B5 | local | done | Slow-tightening test reproduced NOMINAL before the fix and returned BACKUP_TAIL/DEADLINE_EXCEEDED after; `make verify`: 498 passed, 24 skipped, 6 known warnings (`runs/c1-verify.log`); strict docs build: No issues found. |
 | C2 | Hard-infeasibility metric (status 4 or 9) | B5 | local | done | Docker `make test` on stats, summary, merge and figures: 47 passed. Raw and summarized logs both report 2/5 hard-infeasible, one other nonzero status, and missing seed 43 separately. |
-| C3 | Lap suite config with realistic step budget | B5 | local | todo | |
+| C3 | Lap suite config with realistic step budget | B5 | local | done | Docker `make test` on lap measurement and merge blocks: 14 passed; Hydra resolves two laps at 20 ms with 56,300/59,700 steps. |
 | C4 | Failure-replay tool (`benchmarks/replay_episode.py`) | B5 | local | todo | |
 | C5 | M6 statistical-target decision memo; phase C review | C1–C4 | local | todo | |
 | D1 | Post-filter actuator-delay routing | B5 | local | todo | |
@@ -226,11 +226,11 @@ as `total_time_s`; preserve STOP on a nonfinite solver time separately.
       and reported as missing. Implement; carry into `summary.json` and `compare()` output. Commit.
 
 ### C3: Lap suite
-- [ ] Create `configs/experiment/lap_suite.yaml` (inherit `final`), `laps: 2`, step 20 ms,
+- [x] Create `configs/experiment/lap_suite.yaml` (inherit `final`), `laps: 2`, step 20 ms,
       `max_steps: 56300` for Spielberg (2 × 4315.91 m / 9.2 m/s = 46,913 steps × 1.2) and
       `59700` for Hockenheim (2 × 4569.83 m → 49,673 × 1.2). Header comment: predeclared timeout;
       nonfinishers counted; this suite is run on CLAIX by the owner (E2).
-- [ ] Test (`tests/integration/test_lap_measurement.py`): config resolves, budgets as above. Commit.
+- [x] Test (`tests/integration/test_lap_measurement.py`): config resolves, budgets as above. Commit.
 
 ### C4: Failure-replay tool
 - [ ] `benchmarks/replay_episode.py --manifest <episode.manifest.json> --out <dir> [--steps a:b]`
