@@ -80,7 +80,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked-owner`, `blocked-data`, `
 | C1 | Full-call deadline goes to the supervisor | B5 | local | done | Slow-tightening test reproduced NOMINAL before the fix and returned BACKUP_TAIL/DEADLINE_EXCEEDED after; `make verify`: 498 passed, 24 skipped, 6 known warnings (`runs/c1-verify.log`); strict docs build: No issues found. |
 | C2 | Hard-infeasibility metric (status 4 or 9) | B5 | local | done | Docker `make test` on stats, summary, merge and figures: 47 passed. Raw and summarized logs both report 2/5 hard-infeasible, one other nonzero status, and missing seed 43 separately. |
 | C3 | Lap suite config with realistic step budget | B5 | local | done | Docker `make test` on lap measurement and merge blocks: 14 passed; Hydra resolves two laps at 20 ms with 56,300/59,700 steps. |
-| C4 | Failure-replay tool (`benchmarks/replay_episode.py`) | B5 | local | todo | |
+| C4 | Failure-replay tool (`benchmarks/replay_episode.py`) | B5 | local | done | Docker `test_final_smoke.py`, `test_lap_measurement.py`, `test_safe_gym.py`: 24 passed; renamed episode-1 manifest replays byte-identical main Parquet with trace rows 2–4. Historical failure manifests remain G1. |
 | C5 | M6 statistical-target decision memo; phase C review | C1–C4 | local | todo | |
 | D1 | Post-filter actuator-delay routing | B5 | local | todo | |
 | D2 | Deterministic 30-scenario generator | D1 | local | todo | |
@@ -233,10 +233,10 @@ as `total_time_s`; preserve STOP on a nonfinite solver time separately.
 - [x] Test (`tests/integration/test_lap_measurement.py`): config resolves, budgets as above. Commit.
 
 ### C4: Failure-replay tool
-- [ ] `benchmarks/replay_episode.py --manifest <episode.manifest.json> --out <dir> [--steps a:b]`
+- [x] `benchmarks/replay_episode.py --manifest <episode.manifest.json> --out <dir> [--steps a:b]`
       re-runs one episode from its **manifest seed and resolved config** (not the episode number)
       and writes Parquet with the extra fields listed in RELEASE_PLAN Phase 3 bullet 2 where available.
-- [ ] Test on a `final_smoke` episode: replay reproduces the original step Parquet hash (or identical
+- [x] Test on a `final_smoke` episode: replay reproduces the original step Parquet hash (or identical
       `x`, `u_safe` arrays). Real failure replays (M8 0166, Spielberg 0022, shock) need CLAIX data → G1.
 
 ### C5: M6 decision memo + phase review

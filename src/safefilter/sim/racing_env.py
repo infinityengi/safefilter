@@ -19,12 +19,14 @@ _ACTION_CHANGE_WEIGHT = 0.01
 _OFF_TRACK_PENALTY = 0.2
 
 
-def _default_track() -> Track:
-    path = Path("data/tracks/Spielberg.csv")
-    if path.is_file():
-        return Track.from_csv(path)
+def _synthetic_track() -> Track:
     angle = np.linspace(0.0, 2 * np.pi, 64, endpoint=False)
     return Track(np.column_stack((50 * np.cos(angle), 50 * np.sin(angle), np.full((64, 2), 5.0))))
+
+
+def _default_track() -> Track:
+    path = Path("data/tracks/Spielberg.csv")
+    return Track.from_csv(path) if path.is_file() else _synthetic_track()
 
 
 class DynamicFialaVehicleEnv(Env[_GymArray, _GymArray]):  # type: ignore[misc, unused-ignore]

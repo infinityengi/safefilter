@@ -51,6 +51,46 @@ def _run_final_smoke(tmp_path: Path, *overrides: str) -> Path:
     return tmp_path / "final_smoke"
 
 
+def test_replay_uses_manifest_seed_and_reproduces_steps(tmp_path: Path) -> None:
+    import pyarrow.parquet as pq
+
+    run = _run_final_smoke(tmp_path, "experiment.variants=[B0_no_filter,B2_nominal_psf]")
+    variant = run / "B2_nominal_psf"
+    original = variant / "episode_0001.parquet"
+    manifest = tmp_path / "episode_9876.manifest.json"
+    manifest.write_bytes(original.with_suffix(".manifest.json").read_bytes())
+    out = tmp_path / "replay"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "benchmarks/replay_episode.py",
+            "--manifest",
+            str(manifest),
+            "--out",
+            str(out),
+            "--steps",
+            "2:5",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    replayed = out / "final_smoke" / variant.name / "episode_0000.parquet"
+    assert (
+        hashlib.sha256(replayed.read_bytes()).digest()
+        == hashlib.sha256(original.read_bytes()).digest()
+    )
+    trace = pq.read_table(out / "replay.parquet")
+    assert trace["step"].to_pylist() == [2, 3, 4]
+    assert trace["solver_status"].to_pylist() == [0, 0, 0]
+    assert len(trace["x_hat"][0].as_py()) == 6
+    assert len(trace["u_applied"][0].as_py()) == 2
+    assert trace["off_track"].to_pylist() == [False, False, False]
+
+
 def test_normalized_intervention_cost_weights_controls_by_their_action_scales(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
