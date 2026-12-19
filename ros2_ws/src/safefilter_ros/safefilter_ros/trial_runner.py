@@ -69,19 +69,6 @@ def _navigate(node: Node, recorder: subprocess.Popen[bytes], args: argparse.Name
     initial.pose.covariance[0] = initial.pose.covariance[7] = 0.25
     initial.pose.covariance[35] = 0.0685
     startup_deadline = monotonic() + 120.0
-    wait_for(
-        lambda: action.server_is_ready() and lifecycle.service_is_ready(),
-        startup_deadline,
-        "Nav2",
-    )
-    while True:
-        state = lifecycle.call_async(GetState.Request())
-        wait_for(state.done, startup_deadline, "navigator lifecycle state")
-        if state.result().current_state.id == State.PRIMARY_STATE_ACTIVE:
-            break
-        if monotonic() >= startup_deadline:
-            raise TimeoutError("Timed out waiting for the navigator to activate")
-        rclpy.spin_once(node, timeout_sec=0.1)
 
     def recording_ready() -> bool:
         return all(
@@ -105,6 +92,20 @@ def _navigate(node: Node, recorder: subprocess.Popen[bytes], args: argparse.Name
         return localized
 
     wait_for(localization_ready, startup_deadline, "AMCL initial pose")
+    wait_for(
+        lambda: action.server_is_ready() and lifecycle.service_is_ready(),
+        startup_deadline,
+        "Nav2",
+    )
+    while True:
+        state = lifecycle.call_async(GetState.Request())
+        wait_for(state.done, startup_deadline, "navigator lifecycle state")
+        if state.result().current_state.id == State.PRIMARY_STATE_ACTIVE:
+            break
+        if monotonic() >= startup_deadline:
+            raise TimeoutError("Timed out waiting for the navigator to activate")
+        rclpy.spin_once(node, timeout_sec=0.1)
+
     pose = PoseStamped()
     pose.header.frame_id = "map"
     pose.header.stamp = node.get_clock().now().to_msg()
@@ -139,6 +140,16 @@ def _finish_bag(recorder: subprocess.Popen[bytes], bag: Path) -> None:
         raise RuntimeError(f"MCAP recording did not finalize (recorder exit {returncode})")
 
 
+def _safefilter_provenance() -> dict[str, str | None]:
+    import safefilter
+
+    return {
+        "safefilter": version("safefilter"),
+        "safefilter_runner_import_version": safefilter.__version__,
+        "safefilter_runner_import_path": safefilter.__file__,
+    }
+
+
 def main() -> None:
     """Run the trial and exit nonzero if navigation or recording fails."""
     args = _arguments()
@@ -152,7 +163,7 @@ def main() -> None:
         "versions": {
             "python": platform.python_version(),
             "ros_distro": os.environ.get("ROS_DISTRO"),
-            "safefilter": version("safefilter"),
+            **_safefilter_provenance(),
         },
         "config": vars(args),
     }

@@ -283,11 +283,22 @@ TERMINAL before it collapses).
 | Mode (tier) | Entered when | Action |
 |---|---|---|
 | NOMINAL (0) | solve status 0, slacks < tol, residual < tol, within deadline | apply `u*_0`, shift warm start |
-| BACKUP_TAIL (1) | status ≠ 0, deadline exceeded, residual or slack too large | apply stored plan `ū_i + K(x − x̄_i)` (shrinking horizon); re-solve next tick |
+| BACKUP_TAIL (1) | status ≠ 0, deadline exceeded, residual or slack too large | replay the next stored input (shrinking horizon); re-solve next tick |
 | TERMINAL (2) | stored plan exhausted, or slack > 0.15 m | centreline LQR brake with friction-limited deceleration (diff drive: brake to stop) |
-| STOP (3) | NaN anywhere, estimate older than limit, certainty < ξ_min for M steps, estimator divergence | straight steering + max safe braking / zero Twist |
+| STOP (3) | nonfinite inputs or solver diagnostics, status 1, estimate older than limit, certainty < ξ_min for M steps | straight steering with bounded racing brake force; zero Twist for differential drive |
 
 Return to NOMINAL only after **K consecutive successful solves** (`recover_after_k_solves`).
+STOP keeps its emergency command during those recovery ticks. Racing reuses the
+standstill damping from D43 without the terminal controller's centreline steering.
+It can use the last trusted estimate for one emergency command if the current
+estimate is invalid or stale. Before a trusted estimate or during continued
+estimate loss it commands zero force and zero steering rather than hold a signed
+force after the car may have changed direction. This does not guarantee a
+physical stop without a usable estimate. The ROS freshness watchdog is separate:
+it publishes zero Twist and requests a filter reset; a filter STOP by itself
+does not reset recovery history. The core filter's `BACKUP_TAIL` replay
+currently applies no feedback correction to the stored input.
+
 Log every transition with a `ReasonCode`. acados v0.6.1 status codes (verified): 0 success,
 1 NaN detected, 2 max iter, 3 min step, 4 QP failure, 5 ready (not solved), 6 unbounded,
 7 timeout, 8 QP scaling bounds not satisfied, 9 infeasible. Mapping: skill `acados-ocp`.

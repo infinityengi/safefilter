@@ -94,12 +94,76 @@ def test_compare_pairs_by_seed_and_retains_failed_and_missing_episodes(tmp_path:
     assert comparison["n_pairs"] == 4
     assert comparison["n_lap_time_pairs"] == 2
     assert comparison["median_lap_time_delta_s"] == 2
+    assert comparison["median_lap_time_loss_pct"] == pytest.approx(17.5)
     assert comparison["variant_only_adverse"] == 2
     assert comparison["reference_only_adverse"] == 1
 
     script = Path(__file__).resolve().parents[2] / "benchmarks" / "stats.py"
     subprocess.run([sys.executable, str(script), str(tmp_path)], check=True)
     assert json.loads((tmp_path / "stats.json").read_text()) == result
+
+
+def test_compare_reports_completion_rate_for_all_known_episodes() -> None:
+    import pandas as pd
+    from benchmarks.stats import compare
+
+    frame = pd.DataFrame(
+        [
+            ("reference", 1, False, True, 10.0),
+            ("reference", 2, False, False, None),
+        ],
+        columns=["variant", "seed", "violated", "completed", "lap_time_s"],
+    )
+    report = compare(frame, reference="reference")["variants"]["reference"]
+    assert report["completed_episodes"] == 1
+    assert report["completion_unknown_seeds"] == []
+    assert report["completion_rate"] == pytest.approx(0.5)
+    assert report["failed_seeds"] == [2]
+
+
+@pytest.mark.parametrize("value", [True, "1.0"])
+def test_compare_rejects_non_numeric_finish_time(value: object) -> None:
+    import pandas as pd
+    from benchmarks.stats import compare
+
+    frame = pd.DataFrame(
+        [("reference", 1, False, True, value)],
+        columns=["variant", "seed", "violated", "completed", "lap_time_s"],
+    )
+    with pytest.raises(ValueError, match="lap time"):
+        compare(frame, reference="reference")
+
+
+def test_compare_pairs_normalized_intervention_cost_by_seed() -> None:
+    import pandas as pd
+    from benchmarks.stats import compare
+
+    frame = pd.DataFrame(
+        [
+            ("reference", 1, False, 0.1),
+            ("reference", 2, False, 0.2),
+            ("other", 2, False, 0.5),
+            ("other", 1, False, 0.2),
+            ("other", 3, False, None),
+        ],
+        columns=["variant", "seed", "violated", "intervention_cost_normalized_s"],
+    )
+    comparison = compare(frame, reference="reference")["comparisons"]["other"]
+    assert comparison["n_intervention_cost_pairs"] == 2
+    assert comparison["median_intervention_cost_delta_s"] == pytest.approx(0.2)
+
+
+@pytest.mark.parametrize("value", [True, -0.1, float("inf")])
+def test_compare_rejects_invalid_intervention_cost(value: object) -> None:
+    import pandas as pd
+    from benchmarks.stats import compare
+
+    frame = pd.DataFrame(
+        [("reference", 1, False, value)],
+        columns=["variant", "seed", "violated", "intervention_cost_normalized_s"],
+    )
+    with pytest.raises(ValueError, match="intervention cost"):
+        compare(frame, reference="reference")
 
 
 def test_compare_reads_current_summary_and_resolves_seeds_from_manifests(tmp_path: Path) -> None:
@@ -121,6 +185,22 @@ def test_compare_reads_current_summary_and_resolves_seeds_from_manifests(tmp_pat
     assert comparison["mcnemar_pvalue"] == 1
     assert comparison["n_lap_time_pairs"] == 0
     assert comparison["wilcoxon_pvalue"] is None
+
+
+def test_compare_prefers_summary_json_to_stale_episodes_parquet(tmp_path: Path) -> None:
+    import pandas as pd
+    from benchmarks.stats import compare
+
+    pd.DataFrame([{"variant": "reference", "seed": 1, "violated": True}]).to_parquet(
+        tmp_path / "episodes.parquet", index=False
+    )
+    (tmp_path / "summary.json").write_text(
+        json.dumps({"episodes": [{"variant": "reference", "seed": 1, "violated": False}]}),
+        encoding="utf-8",
+    )
+
+    result = compare(tmp_path, reference="reference")
+    assert result["variants"]["reference"]["violating_episodes"] == 0
 
 
 def test_compare_reads_run_mc_logs_and_retains_unrecorded_seeds(tmp_path: Path) -> None:

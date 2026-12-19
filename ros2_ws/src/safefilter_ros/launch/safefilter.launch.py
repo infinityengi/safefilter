@@ -52,6 +52,7 @@ def generate_launch_description() -> LaunchDescription:
                 remappings=[
                     ("~/input", input_topic),
                     ("~/output", IfElseSubstitution(filtering, delayed_topic, output_topic)),
+                    ("~/delay_s", "/safefilter/delay_s"),
                 ],
             ),
             Node(
@@ -67,6 +68,7 @@ def generate_launch_description() -> LaunchDescription:
                     ("~/costmap", "/local_costmap/costmap"),
                     ("~/intervention", "/intervention"),
                     ("~/tube", "/safefilter/tube"),
+                    ("~/tick_duration_s", "/safefilter/tick_duration_s"),
                 ],
             ),
         ]

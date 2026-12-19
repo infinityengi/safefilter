@@ -41,6 +41,153 @@ def _run(run_dir: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+@pytest.mark.parametrize("cache", ["summary", "parquet"])
+def test_compare_preserves_planned_seeds_after_summarizing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cache: str
+) -> None:
+    import pandas as pd
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
+    from benchmarks.stats import compare
+
+    reference = tmp_path / "B2_nominal_psf"
+    reference.mkdir()
+    (reference / "manifest.json").write_text(json.dumps({"seeds": {"episodes": [42, 43]}}))
+    (reference / "episode_0000.manifest.json").write_text(json.dumps({"seeds": {"episode": 42}}))
+    _write_episode(reference / "episode_0000.parquet", [False])
+    interrupted = tmp_path / "interrupted"
+    interrupted.mkdir()
+    (interrupted / "manifest.json").write_text(json.dumps({"seeds": {"episodes": [42, 43]}}))
+
+    before = compare(tmp_path)
+    result = _run(tmp_path)
+    assert result.returncode == 0, result.stderr
+    if cache == "parquet":
+        pd.DataFrame([{"variant": reference.name, "seed": 42, "violated": False}]).to_parquet(
+            tmp_path / "episodes.parquet", index=False
+        )
+        standalone = compare(tmp_path / "episodes.parquet")
+        assert standalone["variants"][reference.name]["missing_seeds"] == []
+        assert set(standalone["variants"]) == {reference.name}
+    after = compare(tmp_path)
+
+    for report in (before, after):
+        baseline = report["variants"][reference.name]
+        assert baseline["observed_episodes"] == 1
+        assert baseline["violating_episodes"] == 0
+        assert baseline["missing_seeds"] == baseline["failed_seeds"] == [43]
+        assert baseline["adverse_episodes"] == 1
+        assert report["variants"]["interrupted"]["missing_seeds"] == [42, 43]
+    assert (
+        before["variants"][reference.name]["adverse_ci95"]
+        == after["variants"][reference.name]["adverse_ci95"]
+    )
+    assert (
+        before["variants"][reference.name]["adverse_upper95"]
+        == after["variants"][reference.name]["adverse_upper95"]
+    )
+
+
+def test_compare_empty_summary_uses_planned_seeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
+    from benchmarks.stats import compare
+
+    reference = tmp_path / "B2_nominal_psf"
+    reference.mkdir()
+    (reference / "manifest.json").write_text(json.dumps({"seeds": {"episodes": [42, 43]}}))
+    before = compare(tmp_path)
+    (tmp_path / "summary.json").write_text(json.dumps({"episodes": []}))
+
+    after = compare(tmp_path)
+    assert after == before
+    assert after["variants"][reference.name]["missing_seeds"] == [42, 43]
+
+
+def test_completion_is_reported_without_treating_unknown_as_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
+    from benchmarks.stats import compare
+
+    folder = tmp_path / "B2_nominal_psf"
+    folder.mkdir()
+    (folder / "manifest.json").write_text(json.dumps({"seeds": {"episodes": [10, 20, 30, 40]}}))
+    for index, (seed, outcome) in enumerate(
+        [
+            (10, {"completed": True, "lap_time_s": 0.06, "termination": "completed"}),
+            (20, {"completed": False, "lap_time_s": None, "termination": "step_limit"}),
+            (30, None),
+        ]
+    ):
+        path = folder / f"episode_{index:04d}.parquet"
+        _write_episode(path, [False, False, False])
+        manifest = {"seeds": {"episode": seed}, "resolved_config": {}}
+        if outcome is not None:
+            manifest["resolved_config"]["episode_outcome"] = outcome
+        path.with_suffix(".manifest.json").write_text(json.dumps(manifest))
+
+    before = compare(tmp_path)
+    result = _run(tmp_path)
+    assert result.returncode == 0, result.stderr
+    after = compare(tmp_path)
+    assert before == after
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    assert [row["seed"] for row in summary["episodes"]] == [10, 20, 30]
+    variant = after["variants"]["B2_nominal_psf"]
+    assert variant["completed_episodes"] == 1
+    assert variant["completion_unknown_seeds"] == [30, 40]
+    assert variant["completion_rate"] is None
+    assert variant["completion_rate_lower_bound"] == pytest.approx(0.25)
+    assert variant["failed_seeds"] == [20, 40]
+    assert variant["termination_counts"] == {"completed": 1, "step_limit": 1}
+
+
+def test_compare_retains_sidecar_only_seed_after_summarizing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
+    from benchmarks.stats import compare
+
+    reference = tmp_path / "reference"
+    _write_episode(reference / "episode_0000.parquet", [False])
+    (reference / "episode_0000.manifest.json").write_text(json.dumps({"seeds": {"episode": 1}}))
+    interrupted = tmp_path / "interrupted"
+    interrupted.mkdir()
+    (interrupted / "episode_0000.manifest.json").write_text(
+        json.dumps({"seeds": {"episode": 2**64 - 1}})
+    )
+
+    before = compare(tmp_path, reference="reference")
+    result = _run(tmp_path)
+    assert result.returncode == 0, result.stderr
+    after = compare(tmp_path, reference="reference")
+    assert after == before
+    assert after["variants"]["reference"]["missing_seeds"] == [2**64 - 1]
+    assert after["variants"]["interrupted"]["observed_episodes"] == 0
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        {"completed": True, "lap_time_s": None, "termination": "completed"},
+        {"completed": False, "lap_time_s": 1.0, "termination": "step_limit"},
+        {"completed": False, "lap_time_s": None, "termination": "completed"},
+        {"completed": False, "lap_time_s": None, "termination": []},
+    ],
+)
+def test_invalid_recorded_outcomes_are_rejected(tmp_path: Path, outcome: dict) -> None:
+    path = tmp_path / "baseline" / "episode_0000.parquet"
+    _write_episode(path, [False])
+    path.with_suffix(".manifest.json").write_text(
+        json.dumps({"resolved_config": {"episode_outcome": outcome}})
+    )
+    result = _run(tmp_path)
+    assert result.returncode != 0
+    assert "invalid episode_outcome" in result.stderr
+
+
 def test_summary_counts_episodes_and_matches_exact_intervals(tmp_path: Path) -> None:
     by_variant = {
         "clean": [[False], [False, False]],

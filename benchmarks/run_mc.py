@@ -1,5 +1,6 @@
 """Run paired-seed racing episodes and write reproducible benchmark artifacts."""
 
+import hashlib
 import json
 import logging
 import math
@@ -9,6 +10,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from time import perf_counter
+from zipfile import BadZipFile
 
 import hydra
 import numpy as np
@@ -393,12 +395,64 @@ def _make_filter(
     elif cfg.get("use_latency_tightening", False) or cfg.get("use_estimation_tightening", False):
         raise ValueError("latency and estimator tightening require racing estimation_mode")
     backend = backend_type(model, corridor, selected, lower, upper, config)
-    return SafetyFilter(model, backend, backup, tightening=tightening, config=config)
+    return SafetyFilter(
+        model,
+        backend,
+        backup,
+        tightening=tightening,
+        config=config,
+        emergency_stop=lambda x: np.clip(backup.emergency_stop(x), lower, upper),
+    )
 
 
 def _margin_peaks(margins: FloatArray) -> FloatArray:
     """Reduce over stages, retaining one peak per constraint."""
     return np.max(margins, axis=0, initial=0.0)
+
+
+def _normalized_intervention_cost(
+    u_safe: FloatArray, action: FloatArray, scale: FloatArray, dt_s: float
+) -> float:
+    return float(np.linalg.norm(u_safe / scale - action)) * dt_s
+
+
+def _preflight_ensembles(cfg: DictConfig) -> dict[str, str]:
+    hashes: dict[str, str] = {}
+    experiment = cfg.experiment
+    for variant in experiment.variants:
+        filter_cfg = cfg.filters[experiment.get("filter_configs", {}).get(variant, variant)]
+        tightening = filter_cfg.get("tightening")
+        if (
+            filter_cfg.backend not in {"casadi", "acados_racing"}
+            or tightening is None
+            or tightening.kind != "ensemble"
+        ):
+            continue
+        weights = Path(to_absolute_path(tightening.ensemble_path))
+        if str(weights) in hashes:
+            continue
+        if not weights.is_file():
+            raise FileNotFoundError(
+                f"ensemble weights not found: {weights}; see docs/GETTING_STARTED.md"
+            )
+        with weights.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        sidecar = weights.with_suffix(".sha256")
+        if sidecar.is_file():
+            if sidecar.read_text(encoding="utf-8").strip().lower() != digest:
+                raise ValueError(f"ensemble weights SHA-256 mismatch: {weights}")
+        else:
+            _LOG.warning(
+                "No ensemble digest sidecar for %s; verify SHA-256 %s against trusted provenance",
+                weights,
+                digest,
+            )
+        try:
+            NumpyEnsemble(weights, n_nodes=1)
+        except (ValueError, KeyError, OSError, EOFError, TypeError, BadZipFile) as exc:
+            raise ValueError(f"invalid ensemble weights: {weights}: {exc}") from exc
+        hashes[str(weights)] = digest
+    return hashes
 
 
 @hydra.main(version_base="1.3", config_path="../configs", config_name="config")
@@ -450,7 +504,13 @@ def _run_suite(cfg: DictConfig) -> None:
         raise ValueError("episodes, max_steps and the number of variants must be positive")
     if len(set(experiment.variants)) != len(experiment.variants):
         raise ValueError("experiment variants must be unique")
+    laps = experiment.get("laps")
+    if laps is not None and (
+        type(laps) not in (int, float) or not math.isfinite(laps) or laps <= 0
+    ):
+        raise ValueError("experiment.laps must be a positive finite number")
 
+    ensemble_hashes = _preflight_ensembles(cfg)
     master = experiment.master_seed
     seed_offset = experiment.get("seed_offset", 0)
     seeds = [
@@ -476,6 +536,8 @@ def _run_suite(cfg: DictConfig) -> None:
     resolved = OmegaConf.to_container(cfg, resolve=True, throw_on_missing=True)
     if not isinstance(resolved, dict):
         raise TypeError("resolved run configuration must be a mapping")
+    if ensemble_hashes:
+        resolved["ensemble_artifacts_sha256"] = ensemble_hashes
     policy = cfg.policy
     sac_driver = None
     if policy.type == "sac":
@@ -513,6 +575,10 @@ def _run_suite(cfg: DictConfig) -> None:
                 if estimation is None
                 else SafeGymWrapper(env, estimation=estimation, estimated_filter=safety_filter)
             )
+        finish_m = math.inf if laps is None else laps * env.track.length_m
+        if laps is not None and not (0 < finish_m < math.inf):
+            wrapped.close()
+            raise ValueError("experiment.laps must define a positive finite finish distance")
         variant_dir.mkdir(parents=True, exist_ok=True)
         manifest = RunManifest.capture(
             _ROOT,
@@ -555,8 +621,7 @@ def _run_suite(cfg: DictConfig) -> None:
                 delay_ticks = info["delay_ticks"]
                 violated = False
                 progress = 0.0
-                laps = experiment.get("laps")
-                finish_m = math.inf if laps is None else laps * env.track.length_m
+                intervention_cost = 0.0
                 frenet = np.asarray(info["frenet_state"], dtype=np.float64)
                 for step in range(experiment.max_steps):
                     if update_shock is not None:
@@ -590,6 +655,9 @@ def _run_suite(cfg: DictConfig) -> None:
                     result = info["filter"]
                     if not isinstance(result, FilterResult):
                         raise TypeError("the racing harness must supply a FilterResult")
+                    intervention_cost += _normalized_intervention_cost(
+                        result.u_safe, action, np.asarray(env.action_scale), env.control_dt_s
+                    )
                     margin_m = (
                         float(np.min(np.max(result.margins, axis=0)))
                         if result.margins.size
@@ -666,9 +734,33 @@ def _run_suite(cfg: DictConfig) -> None:
                     if terminated or truncated or progress >= finish_m:
                         break
                 violations += violated
+                episode_config = dict(manifest.resolved_config)
+                episode_config["episode_metrics"] = {
+                    "intervention_cost_normalized_s": intervention_cost
+                }
+                if laps is not None:
+                    completed = bool(progress >= finish_m)
+                    termination = (
+                        "completed"
+                        if completed
+                        else "terminated"
+                        if terminated
+                        else "truncated"
+                        if truncated
+                        else "step_limit"
+                    )
+                    episode_config["episode_outcome"] = {
+                        "completed": completed,
+                        "lap_time_s": (step + 1) * env.control_dt_s if completed else None,
+                        "termination": termination,
+                    }
                 records.flush(
                     variant_dir / f"episode_{index:04d}.parquet",
-                    replace(manifest, seeds={**manifest.seeds, "episode": seed}),
+                    replace(
+                        manifest,
+                        resolved_config=episode_config,
+                        seeds={**manifest.seeds, "episode": seed},
+                    ),
                 )
         finally:
             wrapped.close()

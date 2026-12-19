@@ -75,11 +75,13 @@ class TestWatchdogs(TestCase):
         proposal = TwistStamped(twist=command) if stamped else command
 
         # The ROS clock is paused. Zero/unchanged header stamps cannot drive the watchdogs.
-        def step(*, send_odom: bool = True, send_cmd: bool = True) -> None:
+        def step(*, send_odom: bool = True, send_cmd: bool = True, send_map: bool = True) -> None:
             if send_odom:
                 odom_pub.publish(odom)
             if send_cmd:
                 command_pub.publish(proposal)
+            if send_map:
+                map_pub.publish(grid)
             rclpy.spin_once(node, timeout_sec=0.01)
 
         def wait_for_motion() -> None:
@@ -101,6 +103,12 @@ class TestWatchdogs(TestCase):
                 if observed and observed[-1][1:] == (0.0, 0.0):
                     elapsed = observed[-1][0] - last_input
                     assert timeout_s - 0.02 <= elapsed < timeout_s + 0.100
+                    observed.clear()
+                    hold_until = monotonic() + 0.100
+                    while monotonic() < hold_until:
+                        step(send_odom=not stale_odom, send_cmd=stale_odom)
+                    assert len(observed) >= 2
+                    assert all(sample[1:] == (0.0, 0.0) for sample in observed)
                     return elapsed * 1000
             pytest.fail(f"No zero command within 100 ms of stale {'odom' if stale_odom else 'cmd'}")
 
@@ -109,6 +117,18 @@ class TestWatchdogs(TestCase):
             "odom_last_input_to_zero_ms": assert_stop(stale_odom=True, timeout_s=0.100),
             "command_last_input_to_zero_ms": assert_stop(stale_odom=False, timeout_s=0.200),
         }
+        wait_for_motion()
+        step()
+        last_map = monotonic()
+        observed.clear()
+        while monotonic() - last_map < 2.5:
+            step(send_map=False)
+            if observed and observed[-1][1:] == (0.0, 0.0):
+                elapsed = observed[-1][0] - last_map
+                assert 1.9 <= elapsed < 2.5
+                break
+        else:
+            pytest.fail("No zero command after costmap updates stopped")
         rendered = json.dumps(evidence, allow_nan=False)
         if directory := os.environ.get("SAFEFILTER_WATCHDOG_EVIDENCE_DIR"):
             (Path(directory) / f"watchdog-{msg_type.__name__}.json").write_text(rendered + "\n")

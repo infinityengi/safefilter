@@ -94,6 +94,28 @@ def test_feedback_uses_nominal_successor_and_saturates_applied_command() -> None
         assert r.intervention_norm == pytest.approx(np.linalg.norm(expected))
 
 
+def test_stop_brakes_from_measured_speed_not_the_nominal_centre() -> None:
+    tube = _tube()
+    centre = np.array([0.0, 0.1, 0.1, 4.0, 0.0, 0.0])
+    tube.reset(centre)
+    measured = centre.copy()
+    measured[3] = 0.1
+    result = tube.filter(measured, np.array([np.nan, 0.0]), monotonic())
+    assert result.mode is FilterMode.STOP
+    np.testing.assert_array_equal(result.u_safe, [-500.0, 0.0])
+
+
+def test_stale_tube_measurement_cannot_reverse_emergency_force() -> None:
+    tube = _tube()
+    trusted = np.array([0.0, 0.1, 0.1, 4.0, 0.0, 0.0])
+    tube.reset(trusted)
+    stale = trusted.copy()
+    stale[3] = -1.0
+    result = tube.filter(stale, np.zeros(2), monotonic() - 150)
+    assert result.mode is FilterMode.STOP
+    np.testing.assert_array_equal(result.u_safe, [-3500.0, 0.0])
+
+
 def test_zero_disturbance_matches_b2_even_after_measurement_displacement() -> None:
     tube = _tube(0.0)
     nominal = SafetyFilter(

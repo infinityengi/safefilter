@@ -201,3 +201,48 @@ def test_renders_run_mc_layout_without_summary_json(benchmark_run: tuple) -> Non
     results = (run / "figures" / "results.md").read_text(encoding="utf-8")
     assert "## Run summary" in results
     assert f"| {_VARIANTS[0]} |" in results
+
+
+def test_run_mc_figure_summary_reads_recorded_completion(
+    benchmark_run: tuple, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
+    from benchmarks.make_figures import _read_run_mc_summary
+
+    run, _, _, _ = benchmark_run
+    for variant in _VARIANTS:
+        for path in (run / variant).glob("*.parquet"):
+            if not path.name.endswith(".timing.parquet"):
+                manifest = path.with_suffix(".manifest.json")
+                data = json.loads(manifest.read_text())
+                data["resolved_config"]["episode_outcome"] = {
+                    "completed": True,
+                    "lap_time_s": 1.5,
+                    "termination": "completed",
+                }
+                _write(manifest, data)
+                path.rename(path.with_name(f"episode_{path.stem}.parquet"))
+                manifest.rename(manifest.with_name(f"episode_{path.stem}.manifest.json"))
+    episodes = _read_run_mc_summary(run)["episodes"]
+    assert len(episodes) == 6
+    assert all(row["completed"] is True and row["lap_time_s"] == 1.5 for row in episodes)
+
+
+def test_pareto_shows_completion_and_unknown_counts(
+    benchmark_run: tuple, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
+    from benchmarks.make_figures import _pareto
+
+    _, stats, _, _ = benchmark_run
+    stats[_VARIANTS[2]].update(
+        comparison_seeds=2, completed_episodes=1, completion_unknown_seeds=[89]
+    )
+    episodes = [
+        {"variant": variant, "seed": 77, "lap_time_s": value}
+        for variant, value in ((_VARIANTS[1], 10.0), (_VARIANTS[2], 11.0))
+    ]
+    fig = _pareto({"variants": stats}, episodes)
+    labels = " ".join(text.get_text() for text in fig.axes[0].texts)
+    assert "1/2 completed" in labels
+    assert "1 unknown" in labels

@@ -9,6 +9,7 @@ from time import monotonic
 from geometry_msgs.msg import Twist, TwistStamped
 from rclpy.clock import Clock, ClockType
 from rclpy.node import Node
+from std_msgs.msg import Float64
 
 from safefilter_ros.ros_io import Velocity, parameter, spin
 
@@ -24,25 +25,28 @@ class DelayInjector(Node):
         if not (isfinite(self._high) and 0 <= self._low <= self._high):
             raise ValueError("delay bounds must be finite and satisfy 0 <= min <= max")
         self._rng = Random(parameter(self, "seed", 0, "Random seed for the delay draws."))
-        self._pending: deque[tuple[float, Velocity]] = deque(maxlen=256)
+        self._pending: deque[tuple[float, float, Velocity]] = deque(maxlen=256)
         message_type = TwistStamped if stamped else Twist
         self._publisher = self.create_publisher(message_type, "~/output", 1)
+        self._delay_publisher = self.create_publisher(Float64, "~/delay_s", 1)
         self.create_subscription(message_type, "~/input", self._enqueue, 1)
         self.create_timer(0.001, self._release, clock=Clock(clock_type=ClockType.STEADY_TIME))
 
     def _enqueue(self, msg: Velocity) -> None:
-        due = monotonic() + self._rng.uniform(self._low, self._high)
+        received = monotonic()
+        due = received + self._rng.uniform(self._low, self._high)
         if self._pending:
             due = max(due, self._pending[-1][0])
         if len(self._pending) == self._pending.maxlen:
             self.get_logger().warning("Delay queue full; dropping oldest command.")
-        self._pending.append((due, msg))
+        self._pending.append((due, received, msg))
 
     def _release(self) -> None:
         now = monotonic()
         while self._pending and self._pending[0][0] <= now:
-            _, msg = self._pending.popleft()
+            _, received, msg = self._pending.popleft()
             self._publisher.publish(msg)
+            self._delay_publisher.publish(Float64(data=monotonic() - received))
 
 
 def main(args: Sequence[str] | None = None) -> None:

@@ -53,10 +53,14 @@ class FilterConfig:
             raise ValueError(f"horizon must be >= 1, got {self.horizon}")
         if not 0 <= self.n_fine <= self.horizon:
             raise ValueError(f"n_fine must be in [0, horizon], got {self.n_fine}")
-        if self.dt_fine <= 0 or self.dt_coarse <= 0:
-            raise ValueError("dt_fine and dt_coarse must be > 0")
-        if self.deadline_s <= 0:
-            raise ValueError("deadline_s must be > 0")
+        if not np.isfinite(self.dt_fine) or self.dt_fine <= 0:
+            raise ValueError("dt_fine must be finite and > 0")
+        if not np.isfinite(self.dt_coarse) or self.dt_coarse <= 0:
+            raise ValueError("dt_coarse must be finite and > 0")
+        if not np.isfinite(self.deadline_s) or self.deadline_s <= 0:
+            raise ValueError("deadline_s must be finite and > 0")
+        if not np.isfinite(self.passthrough_tol) or self.passthrough_tol < 0:
+            raise ValueError("passthrough_tol must be finite and >= 0")
         if not 0.0 <= self.certainty_threshold <= 1.0:
             raise ValueError("certainty_threshold must be in [0, 1]")
         if self.certainty_min is not None and not 0.0 <= self.certainty_min <= 1.0:

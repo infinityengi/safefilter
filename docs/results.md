@@ -1,6 +1,9 @@
 # Benchmark results (CLAIX-23 evaluation)
 
-All tables, failure counts, statistical tests, and compute resource totals on this page are generated directly from logged Parquet traces, manifests, and Slurm accounting records (zero hand-typed results).
+These are historical reported results. The recorded source snapshot, lockfile,
+policy and run overrides have not been verified against the original CLAIX
+artifacts. These numbers do not describe the current checkout. The reported tables
+and counts were generated from Parquet traces, manifests, and Slurm accounting records.
 
 !!! info "Scope of claims (§1.2)"
     All quantitative claims apply **strictly in simulation under stated model, sensor, and actuator-delay assumptions** (not formal safety certification). Following the M12 evidence-gate separation, `m8_evidence` evaluates `N = 300` episodes per variant for headline low-violation confidence bounds (`1/300 = 0.33%`, 95% Clopper-Pearson upper bound `1.84%`), while `spielberg` (`50`), `hockenheim` (`50`), `covariance_misscaling` (`50`), and `shock` (`30`) compare all 13 variants paired across shared seeds.
@@ -22,6 +25,13 @@ All tables, failure counts, statistical tests, and compute resource totals on th
 | Pinned SAC driver (`seed_1`) | `runs/policies/sac/seed_1/model.zip` SHA-256 `e0435598f09cfed974e5e44a91df546fd02f4fbe5d6a6629e6a85260d2d46923` |
 | Calibrated ensemble (`weights.npz`) | SHA-256 `d03dcfd1383c4f9819c0a8089c2bb2d3327c562072d219d385ea26488b9fc9f1` (commit `60d5d48`) |
 
+The reported `e790575` commit is absent locally and the local lockfile digest
+`1ac3926566f4356dce69c2fd1aeec6e463a3816d070f91bab9425cb83973763f`
+does not match the recorded digest. Current defaults are not evidence of historical
+overrides. The original episode manifests and hash-matched policy and ensemble
+artifacts were not found locally; replay and reanalysis are blocked pending
+transfer of those artifacts.
+
 ## 2. Upstream frozen artifacts (M5 SAC & M6 residual ensemble)
 
 ### M5 unfiltered SAC policy selection (Spielberg, 50 episodes × 15,000 steps per seed)
@@ -32,7 +42,10 @@ All tables, failure counts, statistical tests, and compute resource totals on th
 | `seed_1` | 50 | 50/50 (100.0%) | 12,497.06 | 6.217 | **Pinned default** |
 | `seed_2` | 50 | 50/50 (100.0%) | 13,276.56 | 2.201 | Evaluated |
 
-### M6 residual ensemble calibration diagnostics (`eval.json`, `N = 20,000` held-out calibration samples)
+### M6 residual ensemble calibration diagnostics (`eval.json`, `N = 20,000` reported samples)
+
+The original splits and training manifest are unavailable locally, so the
+independence of these samples from conformal calibration is unverified.
 
 | Metric | Value | Notes |
 |---|---|---|
@@ -42,6 +55,9 @@ All tables, failure counts, statistical tests, and compute resource totals on th
 | Mean wet certainty shift | `0.995514` -> `0.999524` (`-0.004028`) | `passes_target=False`; flagged honestly per `eval_ensemble.py` warnings |
 
 ## 3. Quantitative benchmark results by suite (D43 final dataset)
+
+Treat the historical 15,000-step suites as fixed-duration progress evidence.
+Mean progress is not a measured lap finishing time or a paired lap-time loss.
 
 ### 3.1 `m8_evidence` — high-sample robustness benchmark (`300` episodes × `7` variants = `2,100` episodes, Spielberg 2,000-step horizon)
 
@@ -385,4 +401,4 @@ none
 - **Paper & report figures (`benchmarks/make_figures.py`):** 10 SVGs (`fig1_track`, `fig2_pareto`, `fig3_ablation`, `fig4_calibration`, `fig5_timing`, `fig6_interventions`, `fig7_navigation`, `figS1_lap_time_friction`, `figS2_margins`, `figS3_solve_time_histogram`) + per-suite `results.md` generated for all 5 suites under `runs/claix_final_archive/figures/<suite>/` and `$HOME/safefilter_backup/runs/.../figures/`.
 - **Replay animations & trade-off plots (`benchmarks/make_media.py`):** `hero.gif` + `violations_vs_interventions.svg` for `spielberg` (`s = 280–530 m`), `hockenheim` (`s = 170–420 m`), and `shock` (`s = 260–510 m`) under `runs/claix_final_archive/media/<suite>/`.
 - **CLAIX permanent backups (`$HOME/safefilter_backup/`):** raw & merged Parquets/manifests (`runs/`), pre-D43 archive (`runs_pre_d43/`), M5 checkpoints & eval (`policies/`, `m5_eval/`), M6 ensemble (`ensemble/`), and SLURM/environment audit (`audit/`).
-- **Local lightweight archive (`runs/`):** `runs/claix_final_archive/`, `runs/claix_d43_summaries/`, `runs/claix_pre_d43_summaries/`, `runs/claix_batch1_summaries/m8_evidence/`, `runs/claix_m5_m6/`, and `runs/CLAIX_HANDOFF.md`.
+- **Previously reported local archive paths (absent in this checkout):** `runs/claix_final_archive/`, `runs/claix_d43_summaries/`, `runs/claix_pre_d43_summaries/`, `runs/claix_batch1_summaries/m8_evidence/`, `runs/claix_m5_m6/`, and `runs/CLAIX_HANDOFF.md`. These locations are references, not proof of local availability.

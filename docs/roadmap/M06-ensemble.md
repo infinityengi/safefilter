@@ -35,6 +35,15 @@ and `benchmarks/eval_ensemble.py`:
 - certainty drops **> 40 %** on the wet patch
 - if AUROC < ~0.7 (estimate): record it and do not use the spread to relax constraints
 
+The evaluator checks that wet rows carry `regime=wet` and positive friction below
+the default nominal plant friction. These labels do not establish trajectory
+provenance. It also checks episode IDs across splits and the training manifest
+hashes for train and calibration data; independently collected files still need
+provenance review. Calibration uses transition-level samples from episodes, so
+episode-wise split separation alone does not establish independent calibration
+samples or a coverage guarantee for correlated trajectories. Original data and
+manifests are needed to verify the historical evidence gate.
+
 ## Pitfalls
 Train on ground-truth simulator states (not EKF estimates). Never put calibration or OOD
 episodes into training. Pin `torch` threads in timing tests.

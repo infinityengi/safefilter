@@ -1,13 +1,17 @@
 # safefilter
 
-![Replay of unfiltered SAC vs. safefilter on Spielberg](docs/assets/hero_spielberg.gif)
+![Gazebo simulation replay showing odometry and the local costmap](docs/assets/gazebo_replay.gif)
+
+*A recorded Gazebo pilot, showing local costmap and odometry; not collision evidence.*
 
 [![CI](https://github.com/infinityengi/safefilter/actions/workflows/ci.yml/badge.svg)](https://github.com/infinityengi/safefilter/actions/workflows/ci.yml)
 [![Docs](https://github.com/infinityengi/safefilter/actions/workflows/docs.yml/badge.svg)](https://infinityengi.github.io/safefilter/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.11 | 3.12](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue.svg)](pyproject.toml)
 
-**Uncertainty-aware predictive safety filter.** `safefilter` wraps any planner — an RL policy, a Nav2 controller, or a scripted driver — and modifies its proposed control input as little as possible so state and input constraints hold under model mismatch, loop latency, and state-estimation uncertainty. It solves the Wabersich–Zeilinger predictive safety filter OCP with code-generated C via **acados** (SQP-RTI + HPIPM), tightening per-stage corridor bounds from a conformal-calibrated residual ensemble, measured actuation delay, and EKF covariance, backed by a logged fallback supervisor (`NOMINAL -> BACKUP_TAIL -> TERMINAL -> STOP`). Across 3,940 simulated racing episodes on CLAIX-23, full `safefilter` (`M_full_quad`) cuts boundary violations to **1/50 (2.0%)** on Spielberg, **0/50 (0.0%)** on held-out Hockenheim, and **1/300 (0.33%)** on the 300-episode robustness suite while unfiltered SAC and ECBF-QP violate **100%** of episodes.
+**Uncertainty-aware predictive safety filter.** `safefilter` wraps a planner and minimally modifies its proposed control input subject to modelled constraints. It uses **acados** (SQP-RTI + HPIPM), uncertainty-dependent tightening, and a logged fallback supervisor (`NOMINAL -> BACKUP_TAIL -> TERMINAL -> STOP`).
+
+**Research preview:** historical simulation reports list 1/50 Spielberg, 0/50 Hockenheim and 1/300 robustness-suite violations for `M_full_quad`. Their recorded source and configurations have not yet been reconciled with this checkout; these figures are not validated results for the current code or a safety certification.
 
 ## Install
 
@@ -54,11 +58,13 @@ print(res.u_safe, res.mode, res.intervened, f"{res.solve_time_s * 1e3:.2f} ms")
 # example output: [-0.13216206] 0 True ~80 ms
 ```
 
-## Benchmark results (CLAIX-23)
+## Historical benchmark results (CLAIX-23)
 
-Evaluated with a frozen 500k-step SAC driver (`seed_1`, `50/50` unfiltered violations) on 500 Hz Fiala single-track dynamics with randomised friction, steering lag, sensor noise, and actuation delay. Full 13-variant tables, Clopper–Pearson 95% CIs, Holm-adjusted McNemar tests, and failure taxonomy are in [`docs/results.md`](docs/results.md).
+The historical reports describe 500 Hz Fiala dynamics with randomized friction, steering lag, sensor noise, and actuation delay. Recorded policy and run provenance still require verification; the `m8_evidence` configuration in this checkout defaults to Pure Pursuit, not SAC. Full reported tables and uncertainty intervals are in [`docs/results.md`](docs/results.md).
 
-| Variant | Spielberg (`50` eps)<br>Viol. / Progress / Solve p50 | Hockenheim (`50` eps)<br>Viol. / Progress / Solve p50 | Shock (`mu=0.4` + 2 s GNSS outage, `30` eps)<br>Viol. / Progress / Solve p50 |
+![Historical replay of unfiltered SAC vs. safefilter on Spielberg](docs/assets/hero_spielberg.gif)
+
+| Variant | Spielberg (`50` eps)<br>Viol. / Progress / Solve p50 | Hockenheim (`50` eps)<br>Viol. / Progress / Solve p50 | Shock (reported `mu=0.4` + 2 s GNSS outage, `30` eps)<br>Viol. / Progress / Solve p50 |
 |---|---|---|---|
 | **`M_full_quad`** (full PSF, quad.) | **1/50** `2.00%` / `8.058 m/s` / `9.19 ms` | **0/50** `0.00%` / `8.888 m/s` / `9.35 ms` | **6/30** `20.00%` / `4.023 m/s` / `4.34 ms` |
 | **`M_full_mink`** (full PSF, Mink.) | **1/50** `2.00%` / `8.129 m/s` / `9.31 ms` | **2/50** `4.00%` / `8.938 m/s` / `9.28 ms` | **2/30** `6.67%` / `4.124 m/s` / `4.63 ms` |
@@ -81,18 +87,41 @@ On the 300-episode `m8_evidence` suite (2,000 steps/episode on Spielberg), `M_fu
 
 ## One-command demos
 
+Start with this artifact-free racing smoke test (after `make docker-build`):
+
+```bash
+make bench ARGS='benchmarks/run_mc.py experiment=final_smoke experiment.variants=[B0_no_filter,B2_nominal_psf]'
+```
+
+No track download or checkpoint is required: the runner uses a synthetic circle
+if Spielberg is absent. Each variant should report two episodes and 16 steps in
+`runs/final_smoke/<variant>/smoke_summary.json`, with zero B2 solver failures.
+This checks the simulation wiring; it is not evidence of safety or benchmark
+performance.
+
+![Paired filtered and unfiltered replay on the synthetic smoke-test circle](docs/assets/smoke_replay.gif)
+
+*One 150-step paired smoke run; illustrative only, not a safety comparison.*
+The [setup guide](docs/GETTING_STARTED.md#6-create-a-smoke-test-replay) shows
+how to regenerate the animation from logged trajectories.
+
 ```bash
 # Pendulum PSF reproduction inside Docker (acados SQP)
 make bench ARGS="examples/pendulum_psf.py"
 
-# Smoke evaluation suites inside Docker
-make bench ARGS="benchmarks/run_mc.py experiment=m7_smoke"
+# Baselines only
 make bench ARGS="benchmarks/run_mc.py experiment=baselines_smoke"
+
+# After restoring or training ensemble weights (see the setup guide):
+make bench ARGS="benchmarks/run_mc.py experiment=m7_smoke"
 make bench ARGS="benchmarks/run_mc.py experiment=final_smoke"
 
 # Interactive Colab tutorial (CasADi backend, no acados required)
 # See notebooks/01_safety_filter_from_scratch.ipynb
 ```
+
+See [Getting started](docs/GETTING_STARTED.md#5-running-experiments--compute-routing)
+for ensemble setup and verification.
 
 ## Figures
 
@@ -108,7 +137,15 @@ make bench ARGS="benchmarks/run_mc.py experiment=final_smoke"
 
 ## Limitations
 
-- **Compounding wet + GNSS tunnel shock:** on the `shock` suite (`mu=0.4` hairpin + 2 s GNSS outage), `M_full_quad` violated `6/30` episodes (`20.00%`), whereas `M_full_mink` (`2/30`) and `B4_oracle_mpc` (`3/30`) violated fewer; five of the six `M_full_quad` breaches occurred inside `s = 1389–1400 m`.
+- **Emergency control:** differential-drive STOP commands zero velocity; racing STOP
+  uses straight braking based on the last accepted state. Stale state, unknown
+  velocity, actuator delay and loss of grip can prevent a safe stop. Custom backup
+  controllers without `emergency_stop` retain their existing backup action. These
+  behaviors require controls review and are not validated for real hardware.
+- **Gazebo obstacle model:** conservative bounded discs can overapproximate occupied
+  cells, especially on coarsened large maps. Goal completion alone does not establish
+  collision clearance, delay accuracy or real-time performance.
+- **Compounding wet + GNSS tunnel shock:** historical reports list `6/30` violations for `M_full_quad`, versus `2/30` for `M_full_mink` and `3/30` for `B4_oracle_mpc`. The reported `mu=0.4` condition still needs manifest verification; fewer observed failures do not establish superiority.
 - **Wall-time overhead outside the solver:** `M_full_quad` acados solve `p50` is `9.19–9.43 ms`, but total `SafetyFilter.filter()` `p50` is `20.66–20.89 ms` (vs. `8.97–9.47 ms` for `B2_nominal_psf`) because ensemble rollout and tightening run in pure Python/NumPy (`~11.5 ms`).
 - **Ensemble OOD detection:** out-of-distribution AUROC (`0.5728` Hockenheim, `0.2141` Nuerburgring, `0.0751` wet) is below the `0.70` target gate; ensemble spread is strictly additive/conservative and never relaxes constraints.
 - **Standstill EKF-noise drift:** the sole `M_full_quad` Spielberg violation (`episode_0022`) occurred after safely entering `STOP` near `n = -4.945 m`, where EKF velocity noise (`vx_hat`) interacting with `5000 N/(m/s)` standstill damping caused slow Brownian drift across `-5.00 m` after ~40 s.
@@ -122,7 +159,7 @@ make bench ARGS="benchmarks/run_mc.py experiment=final_smoke"
 
 ## Claims policy
 
-Only the nominal predictive safety filter with an exact model and invariant terminal set carries a recursive feasibility theorem. All learned, tightened, and delayed configurations are evaluated empirically with Clopper–Pearson / bootstrap confidence bounds and paired statistical tests. Demos are **safe in simulation under stated assumptions**, not a safety certification. See [`docs/design/spec.md`](docs/design/spec.md#12-claims-policy-what-we-may-say).
+Only the nominal predictive safety filter with an exact model and invariant terminal set carries a recursive feasibility theorem. Learned, tightened, and delayed configurations require empirical evaluation with appropriate confidence bounds and paired statistical tests. Demos illustrate simulation behavior; they do not establish safety or certify hardware. See [`docs/design/spec.md`](docs/design/spec.md#12-claims-policy-what-we-may-say).
 
 ## Citation
 

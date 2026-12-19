@@ -36,8 +36,10 @@ from matplotlib.ticker import PercentFormatter
 from safefilter.models.track import Track
 
 if __package__:
+    from .episode_outcome import read_episode_outcome
     from .stats import bootstrap_ci
 else:
+    from episode_outcome import read_episode_outcome
     from stats import bootstrap_ci
 
 _STYLE = Path(__file__).resolve().parents[1] / "safefilter_style.mplstyle"
@@ -155,12 +157,18 @@ def _pareto(stats: _Row, episodes: list[_Row]) -> Figure:
     without_laps = []
     rng = np.random.default_rng(0)
     for variant, values in sorted(stats["variants"].items()):
+        label = variant
+        if "comparison_seeds" in values:
+            label += (
+                f"\n{values['completed_episodes']}/{values['comparison_seeds']} completed, "
+                f"{len(values['completion_unknown_seeds'])} unknown"
+            )
         observed, violations = values["observed_episodes"], values["violating_episodes"]
         rate = violations / observed if observed else None
         paired = laps[variant]
         seeds = sorted(oracle.keys() & paired.keys())
         if not seeds or rate is None:
-            without_laps.append(f"{variant}: {rate:.2%}" if rate is not None else f"{variant}: N/A")
+            without_laps.append(f"{label}: {rate:.2%}" if rate is not None else f"{label}: N/A")
             continue
         losses = np.array([paired[s] / oracle[s] - 1 for s in seeds])
         loss = float(np.median(losses))
@@ -171,7 +179,7 @@ def _pareto(stats: _Row, episodes: list[_Row]) -> Figure:
         color = point.get_facecolor()[0]
         ax.hlines(rate, lo, hi, color=color)
         ax.vlines(loss, bottom, top, color=color)
-        ax.annotate(variant, (loss, rate), xytext=(4, 4), textcoords="offset points", fontsize=7)
+        ax.annotate(label, (loss, rate), xytext=(4, 4), textcoords="offset points", fontsize=7)
     if without_laps:
         ax.text(
             1.02,
@@ -456,7 +464,11 @@ def _read_run_mc_summary(run: Path) -> _Row:
             variants.append(_read_json(smoke))
         for log in sorted(folder.glob("episode_*.parquet")):
             if not log.name.endswith(".timing.parquet"):
-                episodes.append({"variant": folder.name, "episode": log.stem})
+                episode = {"variant": folder.name, "episode": log.stem}
+                outcome = read_episode_outcome(log)
+                if outcome is not None:
+                    episode.update(outcome)
+                episodes.append(episode)
     if not variants and not episodes:
         raise FileNotFoundError(f"{run} has no summary.json and no run_mc variant outputs")
     return {"variants": variants, "episodes": episodes}

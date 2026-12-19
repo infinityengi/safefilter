@@ -24,3 +24,7 @@ class DiffDriveBrake:
     def __call__(self, x: FloatArray) -> FloatArray:
         """Return the input-box projection of the one-step stopping command."""
         return np.clip(self._gain * x[3:], self._lo, self._hi)
+
+    def emergency_stop(self, x: FloatArray | None) -> FloatArray:
+        """Command zero linear and angular velocity."""
+        return np.zeros(2)

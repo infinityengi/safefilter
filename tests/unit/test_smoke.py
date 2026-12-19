@@ -41,11 +41,19 @@ def test_nonuniform_time_grid_matches_build_plan_default() -> None:
         {"certainty_threshold": 1.5},
         {"confidence_level": 1.0},
         {"deadline_s": 0.0},
+        {"passthrough_tol": -1.0},
     ],
 )
 def test_config_rejects_invalid_values(kwargs: dict[str, float]) -> None:
     with pytest.raises(ValueError, match="must"):
         FilterConfig(**kwargs)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("field", ["dt_fine", "dt_coarse", "deadline_s", "passthrough_tol"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_config_rejects_nonfinite_timing_and_tolerance(field: str, value: float) -> None:
+    with pytest.raises(ValueError, match=field):
+        FilterConfig(**{field: value})  # type: ignore[arg-type]
 
 
 def test_mode_values_equal_backup_tiers() -> None:

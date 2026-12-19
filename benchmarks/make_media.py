@@ -58,7 +58,13 @@ def _hero(episodes: tuple[Path, Path], start_m: float, end_m: float, output: Pat
     ):
         raise ValueError("the hero episodes must share a seed, policy, track and vehicle width")
 
-    track = Track.from_csv(cfg["track_source"])
+    if cfg["track_source"] == "synthetic_circle":
+        angle = np.linspace(0.0, 2 * np.pi, 64, endpoint=False)
+        track = Track(
+            np.column_stack((50 * np.cos(angle), 50 * np.sin(angle), np.full((64, 2), 5.0)))
+        )
+    else:
+        track = Track.from_csv(cfg["track_source"])
     if not all(0 <= s <= track.length_m for s in (start_m, end_m)):
         raise ValueError("corner endpoints must lie within one lap")
     length_m = (end_m - start_m) % track.length_m
@@ -91,7 +97,12 @@ def _hero(episodes: tuple[Path, Path], start_m: float, end_m: float, output: Pat
     ]
     ax.update_datalim(np.vstack([xy for _, xy in traces]))
     ax.autoscale_view()
-    ax.set(aspect="equal", xlabel="x (m)", ylabel="y (m)", title="Paired corner replay")
+    title = (
+        "Synthetic smoke-test replay"
+        if cfg["track_source"] == "synthetic_circle"
+        else ("Paired corner replay")
+    )
+    ax.set(aspect="equal", xlabel="x (m)", ylabel="y (m)", title=title)
     ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), ncols=2)
 
     first = min(step[0] for step, _ in traces)

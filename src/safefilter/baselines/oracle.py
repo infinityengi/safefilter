@@ -2,7 +2,7 @@
 
 import os
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from math import atan, pi
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -363,8 +363,22 @@ class OracleMpc:
             self.config,
             compile_nlp=compile_nlp,
         )
+        emergency: Callable[[FloatArray | None], FloatArray] | None = getattr(
+            backup, "emergency_stop", None
+        )
+        adapted_emergency = None
+        if emergency is not None:
+
+            def emergency_stop(x: FloatArray | None) -> FloatArray:
+                return np.clip(emergency(None if x is None else x[:6]), u_lower, u_upper)
+
+            adapted_emergency = emergency_stop
         self._filter = SafetyFilter(
-            self._model, backend, lambda x: backup(x[:6]), config=self.config
+            self._model,
+            backend,
+            lambda x: backup(x[:6]),
+            config=self.config,
+            emergency_stop=adapted_emergency,
         )
         self._state = np.empty(7)
         self._stage_times = np.r_[0.0, np.cumsum(self.config.time_steps)]

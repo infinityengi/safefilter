@@ -4,8 +4,8 @@ Uncertainty-aware **predictive safety filter** for learned and scripted planners
 (SQP-RTI + HPIPM) with constraint tightening from a calibrated ensemble, measured latency
 and state-estimator covariance.
 
-> **Status: v0.1.0 — Demo 1 benchmark complete.** See the [benchmark results](results.md) and
-> [roadmap](roadmap/STATUS.md).
+> **Status: v0.1.0 research preview.** Historical benchmark provenance and release
+> gates are still being verified. See the [results](results.md) and [roadmap](roadmap/STATUS.md).
 
 - New here? [Getting started](GETTING_STARTED.md)
 - Evaluation: [Benchmark results](results.md)
@@ -13,7 +13,17 @@ and state-estimator covariance.
 - Design: [specification](design/spec.md) · [decisions](design/decisions.md)
 - Background: [research guide](research/guide.md)
 
-## Benchmark highlights (Demo 1)
+## First simulation
+
+![Paired replay on a synthetic smoke-test circle](assets/smoke_replay.gif)
+
+This short paired run demonstrates the simulation pipeline, not relative safety.
+[Run it yourself](GETTING_STARTED.md#6-create-a-smoke-test-replay).
+
+## Historical benchmark highlights (Demo 1)
+
+These visualizations are from reported historical simulations; their provenance has
+not yet been reconciled with this checkout.
 
 ![Spielberg replay: unfiltered SAC vs. safefilter](assets/hero_spielberg.gif)
 

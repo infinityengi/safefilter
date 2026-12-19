@@ -47,6 +47,8 @@ def ensemble_dir(tmp_path: Path) -> Path:
         table = pa.table(
             {
                 "episode_id": [episode] * len(targets),
+                "regime": ["wet" if name == "ood_wet" else "nominal"] * len(targets),
+                "friction": [0.5 if name == "ood_wet" else 0.95] * len(targets),
                 **dict(zip(INPUT_COLUMNS, x.T, strict=True)),
                 **dict(zip(TARGET_COLUMNS, targets.T, strict=True)),
             }
@@ -130,6 +132,45 @@ def test_evaluation_refuses_a_replacement_calibration_split(ensemble_dir: Path) 
     result = _run(ensemble_dir)
     assert result.returncode != 0
     assert "training manifest SHA-256" in result.stderr
+    assert not (ensemble_dir / "eval.json").exists()
+
+
+@pytest.mark.bench
+@pytest.mark.parametrize(
+    ("regime", "friction"),
+    [("nominal", 0.5), ("wet", 0.95), ("wet", float("nan")), ("wet", 0.0)],
+)
+def test_evaluator_rejects_mislabeled_wet_data(
+    ensemble_dir: Path, regime: str, friction: float
+) -> None:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    path = ensemble_dir / "ood_wet.parquet"
+    table = pq.read_table(path)
+    table = table.set_column(
+        table.schema.get_field_index("regime"), "regime", pa.array([regime] * len(table))
+    )
+    table = table.set_column(
+        table.schema.get_field_index("friction"), "friction", pa.array([friction] * len(table))
+    )
+    pq.write_table(table, path)
+    result = _run(ensemble_dir)
+    assert result.returncode != 0
+    assert "wet" in result.stderr.lower()
+    assert not (ensemble_dir / "eval.json").exists()
+
+
+@pytest.mark.bench
+def test_evaluator_rejects_wet_data_without_metadata_columns(ensemble_dir: Path) -> None:
+    import pyarrow.parquet as pq
+
+    path = ensemble_dir / "ood_wet.parquet"
+    table = pq.read_table(path).drop(["regime", "friction"])
+    pq.write_table(table, path)
+    result = _run(ensemble_dir)
+    assert result.returncode != 0
+    assert "wet" in result.stderr.lower()
     assert not (ensemble_dir / "eval.json").exists()
 
 

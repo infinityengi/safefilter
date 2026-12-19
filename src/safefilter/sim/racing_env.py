@@ -39,6 +39,7 @@ class DynamicFialaVehicleEnv(Env[_GymArray, _GymArray]):  # type: ignore[misc, u
     """
 
     action_scale = (5000.0, 0.45)
+    control_dt_s = _CONTROL_SUBSTEPS * RacingPlant.dt_s
 
     def __init__(self, track: Track | None = None, *, vehicle_width_m: float = 1.8) -> None:
         """Use the supplied closed track, local Spielberg CSV, or a synthetic circle."""

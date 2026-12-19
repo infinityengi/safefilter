@@ -1,7 +1,7 @@
 """ROS I/O and receipt-time watchdogs for the differential-drive filter."""
 
 from collections.abc import Sequence
-from math import cos, sin
+from math import cos, isfinite, sin
 from time import monotonic
 
 import numpy as np
@@ -11,7 +11,7 @@ from rclpy.clock import Clock, ClockType
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
-from std_msgs.msg import Bool
+from std_msgs.msg import Bool, Float64
 from tf2_ros import Buffer, TransformException, TransformListener
 from visualization_msgs.msg import Marker
 
@@ -49,6 +49,11 @@ class SafefilterNode(Node):
         )
         if not 1 <= self._threshold <= 100:
             raise ValueError("occupied_threshold must be in [1, 100]")
+        self._map_timeout_s = parameter(
+            self, "costmap_timeout_s", 2.0, "Maximum costmap receipt age in seconds."
+        )
+        if not isfinite(self._map_timeout_s) or self._map_timeout_s <= 0:
+            raise ValueError("costmap_timeout_s must be finite and positive")
         model = DiffDrive(
             DiffDriveParams(
                 tau_v_s=parameter(self, "tau_v_s", 0.20, "Linear velocity lag in seconds."),
@@ -71,6 +76,7 @@ class SafefilterNode(Node):
         self._proposal = np.zeros(2)
         self._odom_at: float | None = None
         self._cmd_at: float | None = None
+        self._map_at: float | None = None
         self._odom_frame = self._body_frame = self._map_frame = ""
         self._discs: FloatArray | None = None
         self._needs_reset = True
@@ -81,6 +87,7 @@ class SafefilterNode(Node):
         self._cmd_out = self.create_publisher(msg_type, "~/cmd_out", 1)
         self._intervention = self.create_publisher(Bool, "~/intervention", 1)
         self._tube = self.create_publisher(Marker, "~/tube", 1)
+        self._tick_duration_pub = self.create_publisher(Float64, "~/tick_duration_s", 1)
         self.create_subscription(msg_type, "~/cmd_in", self._receive_cmd, 1)
         self.create_subscription(Odometry, "~/odom", self._receive_odom, qos_profile_sensor_data)
         map_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -120,22 +127,51 @@ class SafefilterNode(Node):
         self._odom_at = received
 
     def _receive_map(self, msg: OccupancyGrid) -> None:
+        received = monotonic()
         origin = msg.info.origin
         try:
             if not msg.header.frame_id:
                 raise ValueError("costmap frame must be nonempty")
             cells = np.asarray(msg.data).reshape(msg.info.height, msg.info.width)
+            angle = yaw(origin.orientation)
+            cx = msg.info.width * msg.info.resolution / 2
+            cy = msg.info.height * msg.info.resolution / 2
+            reference = (
+                origin.position.x + cos(angle) * cx - sin(angle) * cy,
+                origin.position.y + sin(angle) * cx + cos(angle) * cy,
+            )
+            if msg.header.frame_id == self._odom_frame:
+                reference = float(self._state[0]), float(self._state[1])
+            elif self._odom_frame:
+                try:
+                    transform = self._tf_buffer.lookup_transform(
+                        self._odom_frame, msg.header.frame_id, Time()
+                    ).transform
+                except TransformException:
+                    pass
+                else:
+                    dx = self._state[0] - transform.translation.x
+                    dy = self._state[1] - transform.translation.y
+                    theta = yaw(transform.rotation)
+                    reference = (
+                        cos(theta) * dx + sin(theta) * dy,
+                        -sin(theta) * dx + cos(theta) * dy,
+                    )
             self._discs = obstacle_discs(
                 cells,
                 msg.info.resolution,
-                (origin.position.x, origin.position.y, yaw(origin.orientation)),
+                (origin.position.x, origin.position.y, angle),
                 self._threshold,
+                max_discs=self._obstacle_count,
+                reference=reference,
             )
         except ValueError as exc:
             self._discs = None
+            self._map_at = None
             self.get_logger().warning(f"Ignoring invalid costmap: {exc}", throttle_duration_sec=1.0)
             return
         self._map_frame = msg.header.frame_id
+        self._map_at = received
 
     def _stage_obstacles(self) -> bool:
         if self._discs is None:
@@ -178,9 +214,16 @@ class SafefilterNode(Node):
             and now - self._odom_at < _ODOM_TIMEOUT_S
             and self._cmd_at is not None
             and now - self._cmd_at < _CMD_TIMEOUT_S
+            and self._map_at is not None
+            and now - self._map_at < self._map_timeout_s
         )
 
     def _tick(self) -> None:
+        start = monotonic()
+        self._control_tick()
+        self._tick_duration_pub.publish(Float64(data=monotonic() - start))
+
+    def _control_tick(self) -> None:
         received = self._odom_at
         if received is None or not self._fresh(monotonic()) or not self._stage_obstacles():
             self._stop()
@@ -193,6 +236,10 @@ class SafefilterNode(Node):
         )
         if not self._fresh(monotonic()):
             self._stop()
+            return
+        if result.mode is FilterMode.STOP:
+            self._publish(0.0, 0.0, True)
+            self._publish_tube(None)
             return
         self._publish(float(result.u_safe[0]), float(result.u_safe[1]), result.intervened)
         self._publish_tube(result.predicted_states if result.mode is FilterMode.NOMINAL else None)
