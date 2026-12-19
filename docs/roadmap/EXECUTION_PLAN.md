@@ -81,7 +81,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked-owner`, `blocked-data`, `
 | C2 | Hard-infeasibility metric (status 4 or 9) | B5 | local | done | Docker `make test` on stats, summary, merge and figures: 47 passed. Raw and summarized logs both report 2/5 hard-infeasible, one other nonzero status, and missing seed 43 separately. |
 | C3 | Lap suite config with realistic step budget | B5 | local | done | Docker `make test` on lap measurement and merge blocks: 14 passed; Hydra resolves two laps at 20 ms with 56,300/59,700 steps. |
 | C4 | Failure-replay tool (`benchmarks/replay_episode.py`) | B5 | local | done | Docker `test_final_smoke.py`, `test_lap_measurement.py`, `test_safe_gym.py`: 24 passed; renamed episode-1 manifest replays byte-identical main Parquet with trace rows 2–4. Historical failure manifests remain G1. |
-| C5 | M6 statistical-target decision memo; phase C review | C1–C4 | local | in-progress | |
+| C5 | M6 statistical-target decision memo; phase C review | C1–C4 | local | done | Strict docs build: No issues found. D45 proposed; O6 remains owner-only. Phase C review (`0bfa805..7930b53`): one finding adjudicated below, no accepted code changes. |
 | D1 | Post-filter actuator-delay routing | B5 | local | todo | |
 | D2 | Deterministic 30-scenario generator | D1 | local | todo | |
 | D3 | Clearance/collision metric from odometry + geometry | D2 | local | todo | |
@@ -240,10 +240,15 @@ as `total_time_s`; preserve STOP on a nonfinite solver time separately.
       `x`, `u_safe` arrays). Real failure replays (M8 0166, Spielberg 0022, shock) need CLAIX data → G1.
 
 ### C5: M6 decision memo + phase review
-- [ ] Write `docs/design/decisions.md` entry "D45 (proposed, owner decides)": marginal 93.5–96.5 %
+- [x] Write `docs/design/decisions.md` entry "D45 (proposed, owner decides)": marginal 93.5–96.5 %
       per dimension (missed: 99.08/97.57/97.69 %) vs joint Bonferroni (met: 95.2 %). Options + consequence.
       Add owner item O6. Do not retune.
-- [ ] Phase C review. Commit.
+- [x] Phase C review. Commit.
+
+Ruling: the review's suspected NaN deadline regression in the replay logger
+does not affect control. `SafetyFilter` checks nonfinite solver time before
+selecting the command, as proven by C1's STOP test. Replay trace collection
+runs after that decision and does not need a second supervisor.
 
 ## Phase D — M11 Gazebo evidence (workstation)
 
