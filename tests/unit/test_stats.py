@@ -203,6 +203,54 @@ def test_compare_prefers_summary_json_to_stale_episodes_parquet(tmp_path: Path) 
     assert result["variants"]["reference"]["violating_episodes"] == 0
 
 
+@pytest.mark.parametrize("cache", ["summary", "parquet"])
+def test_compare_preserves_planned_seeds_after_summarizing(tmp_path: Path, cache: str) -> None:
+    import pandas as pd
+    from benchmarks.stats import compare
+    from tests.unit.test_summarize_runs import _run, _write_episode
+
+    reference = tmp_path / "B2_nominal_psf"
+    reference.mkdir()
+    (reference / "manifest.json").write_text(json.dumps({"seeds": {"episodes": [42, 43]}}))
+    (reference / "episode_0000.manifest.json").write_text(json.dumps({"seeds": {"episode": 42}}))
+    episode = reference / "episode_0000.parquet"
+    _write_episode(episode, [False])
+    interrupted = tmp_path / "interrupted"
+    interrupted.mkdir()
+    (interrupted / "manifest.json").write_text(json.dumps({"seeds": {"episodes": [42, 43]}}))
+
+    before = compare(tmp_path)
+    result = _run(tmp_path)
+    assert result.returncode == 0, result.stderr
+    if cache == "parquet":
+        parquet = tmp_path / "episodes.parquet"
+        pd.DataFrame([{"variant": reference.name, "seed": 42, "violated": False}]).to_parquet(
+            parquet, index=False
+        )
+        (tmp_path / "summary.json").unlink()
+        episode.unlink()
+        standalone = compare(parquet)
+        assert standalone["variants"][reference.name]["missing_seeds"] == []
+        assert set(standalone["variants"]) == {reference.name}
+    after = compare(tmp_path)
+
+    for report in (before, after):
+        baseline = report["variants"][reference.name]
+        assert baseline["observed_episodes"] == 1
+        assert baseline["violating_episodes"] == 0
+        assert baseline["missing_seeds"] == baseline["failed_seeds"] == [43]
+        assert baseline["adverse_episodes"] == 1
+        assert report["variants"]["interrupted"]["missing_seeds"] == [42, 43]
+    assert (
+        before["variants"][reference.name]["adverse_ci95"]
+        == after["variants"][reference.name]["adverse_ci95"]
+    )
+    assert (
+        before["variants"][reference.name]["adverse_upper95"]
+        == after["variants"][reference.name]["adverse_upper95"]
+    )
+
+
 def test_compare_reads_run_mc_logs_and_retains_unrecorded_seeds(tmp_path: Path) -> None:
     import pandas as pd
     from benchmarks.stats import compare

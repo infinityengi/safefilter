@@ -71,8 +71,8 @@ Status values: `todo`, `in-progress`, `done`, `blocked-owner`, `blocked-data`, `
 |---|---|---|---|---|---|
 | A0 | Baseline commit of prior work + this plan | — | local | done | Baseline `e22f0e3`; plan committed next. |
 | A1 | Green baseline gates | A0 | local | done | Locked `uv sync` succeeded; `UV_NO_SYNC=1 make verify-host`: 376 passed, 141 skipped; `make verify`: 493 passed, 24 skipped, 6 known warnings; `make docker-build-ros` + fresh colcon gate: 21 tests, 0 errors/failures/skips (`runs/a1-colcon.Hkfof7`); `zensical build --strict`: No issues found; `git diff --check` clean. |
-| A2 | Correct architecture diagram and README details | A1 | local | done | CairoSVG render visually checked; `uv run --no-sync zensical build --strict`: No issues found. |
-| B1 | Verify missing-seed accounting (Release Phase 1.1) | A1 | local | todo | |
+| A2 | Correct architecture diagram and README details | A1 | local | done | CairoSVG render visually checked; `uv run --no-sync zensical build --strict`: No issues found. Phase A review (`9d0f184..3a837f2`): no actionable findings. |
+| B1 | Verify missing-seed accounting (Release Phase 1.1) | A1 | local | done | `make test ARGS='tests/unit/test_stats.py tests/unit/test_summarize_runs.py tests/unit/test_merge_blocks.py'`: 41 passed; regression exercises both JSON and Parquet caches, the latter with no raw step log. |
 | B2 | Clean-clone demo + ensemble preflight (1.2) | A1 | local | todo | |
 | B3 | Pages workflow allows manual deploy on main (1.3, code only) | A1 | local | todo | |
 | B4 | Emergency STOP contract tests (Release Phase 2) | A1 | local | todo | |
@@ -167,8 +167,8 @@ this plan. Each B task **verifies with the stated tests, adds only missing tests
 and ticks the matching checkbox in `RELEASE_PLAN.md`**.
 
 ### B1: Missing-seed accounting
-- [ ] `make test ARGS='tests/unit/test_stats.py tests/unit/test_summarize_runs.py tests/unit/test_merge_blocks.py'` → all pass, none skipped.
-- [ ] Confirm a test asserts, before **and** after `_run(tmp_path)`: `missing_seeds == failed_seeds == [43]`,
+- [x] `make test ARGS='tests/unit/test_stats.py tests/unit/test_summarize_runs.py tests/unit/test_merge_blocks.py'` → all pass, none skipped.
+- [x] Confirm a test asserts, before **and** after `_run(tmp_path)`: `missing_seeds == failed_seeds == [43]`,
       `adverse_episodes == 1`, for (a) seed absent from every variant, (b) manifest-only variant,
       (c) cached `episodes.parquet`. Add any missing case to `tests/unit/test_stats.py`. Tick 1.1.
 

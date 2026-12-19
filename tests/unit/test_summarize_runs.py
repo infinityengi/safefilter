@@ -41,53 +41,6 @@ def _run(run_dir: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-@pytest.mark.parametrize("cache", ["summary", "parquet"])
-def test_compare_preserves_planned_seeds_after_summarizing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cache: str
-) -> None:
-    import pandas as pd
-
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
-    from benchmarks.stats import compare
-
-    reference = tmp_path / "B2_nominal_psf"
-    reference.mkdir()
-    (reference / "manifest.json").write_text(json.dumps({"seeds": {"episodes": [42, 43]}}))
-    (reference / "episode_0000.manifest.json").write_text(json.dumps({"seeds": {"episode": 42}}))
-    _write_episode(reference / "episode_0000.parquet", [False])
-    interrupted = tmp_path / "interrupted"
-    interrupted.mkdir()
-    (interrupted / "manifest.json").write_text(json.dumps({"seeds": {"episodes": [42, 43]}}))
-
-    before = compare(tmp_path)
-    result = _run(tmp_path)
-    assert result.returncode == 0, result.stderr
-    if cache == "parquet":
-        pd.DataFrame([{"variant": reference.name, "seed": 42, "violated": False}]).to_parquet(
-            tmp_path / "episodes.parquet", index=False
-        )
-        standalone = compare(tmp_path / "episodes.parquet")
-        assert standalone["variants"][reference.name]["missing_seeds"] == []
-        assert set(standalone["variants"]) == {reference.name}
-    after = compare(tmp_path)
-
-    for report in (before, after):
-        baseline = report["variants"][reference.name]
-        assert baseline["observed_episodes"] == 1
-        assert baseline["violating_episodes"] == 0
-        assert baseline["missing_seeds"] == baseline["failed_seeds"] == [43]
-        assert baseline["adverse_episodes"] == 1
-        assert report["variants"]["interrupted"]["missing_seeds"] == [42, 43]
-    assert (
-        before["variants"][reference.name]["adverse_ci95"]
-        == after["variants"][reference.name]["adverse_ci95"]
-    )
-    assert (
-        before["variants"][reference.name]["adverse_upper95"]
-        == after["variants"][reference.name]["adverse_upper95"]
-    )
-
-
 def test_compare_empty_summary_uses_planned_seeds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
