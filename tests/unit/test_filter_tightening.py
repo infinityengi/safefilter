@@ -1,6 +1,6 @@
 import tracemalloc
 from statistics import NormalDist
-from time import monotonic
+from time import monotonic, sleep
 
 import numpy as np
 import pytest
@@ -30,6 +30,37 @@ def setup_filter(horizon=3, modules=(), **options):
     cfg = FilterConfig(horizon=horizon, n_fine=horizon, max_estimate_age_s=1, **options)
     backend = Backend(horizon)
     return SafetyFilter(LinearCar(), backend, lambda x: np.zeros(2), modules, cfg), backend
+
+
+def test_slow_preprocessing_triggers_deadline():
+    class SlowTightening(ConstantSchedule):
+        delay_s = 0.0
+
+        def margins(self, *args):
+            sleep(self.delay_s)
+            return super().margins(*args)
+
+    deadline_s = 0.1
+    module = SlowTightening(3, 2, 0.0)
+    sf, backend = setup_filter(modules=(module,), deadline_s=deadline_s)
+    x, u = np.zeros(6), np.ones(2)
+    assert sf.filter(x, u, monotonic()).mode is FilterMode.NOMINAL
+    module.delay_s = 1.5 * deadline_s
+
+    result = sf.filter(x, u, monotonic())
+
+    assert (result.mode, result.reason) == (FilterMode.BACKUP_TAIL, ReasonCode.DEADLINE_EXCEEDED)
+    assert result.solve_time_s == backend.solve_time_s
+    assert result.total_time_s >= module.delay_s
+
+
+def test_nonfinite_solver_time_still_triggers_stop():
+    sf, backend = setup_filter()
+    backend.solve_time_s = np.nan
+
+    result = sf.filter(np.zeros(6), np.zeros(2), monotonic())
+
+    assert (result.mode, result.reason) == (FilterMode.STOP, ReasonCode.NAN_INPUT)
 
 
 def test_shift_uses_trusted_plan_not_backend_workspace_or_current_proposal():

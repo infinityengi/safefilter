@@ -83,7 +83,7 @@ On the 300-episode `m8_evidence` suite (2,000 steps/episode on Spielberg), `M_fu
 1. **Delay compensation:** the racing estimation wrapper can replay buffered commands before calling the filter.
 2. **Residual ensemble + certainty gate:** 5-member MLP ensemble exported to pure NumPy (no `torch` in the control loop), with a UPSi-style certainty gate and split-conformal calibration (historical joint coverage `0.952`; the M6 per-dimension gate was missed and wet-surface certainty rose — see [results](docs/results.md)).
 3. **Per-stage constraint tightening:** combines learned residual spread, residual latency margin, and propagated EKF covariance into per-stage corridor bounds.
-4. **acados SQP-RTI solver + backup supervisor:** shifts the nominal solution and selects a fallback on solver failure, solver deadline miss, or low certainty. TERMINAL uses feedback; STOP uses the emergency action (straight braking for racing, zero Twist for differential drive).
+4. **acados SQP-RTI solver + backup supervisor:** shifts the nominal solution and selects a fallback on solver failure, a full filter-call deadline miss, or low certainty. TERMINAL uses feedback; STOP uses the emergency action (straight braking for racing, zero Twist for differential drive).
 
 The ROS 2 node uses the nominal PSF without ensemble, latency, or estimator tightening. The benchmark caller logs `StepRecord` to Parquet.
 

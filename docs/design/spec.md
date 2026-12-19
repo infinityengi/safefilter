@@ -119,8 +119,9 @@ planner ──u_plan──┐      estimator ──x̂, P, t_meas──┐
 
 For invalid or stale input, `BackupSupervisor.update(estimate_stale=…,
 nan_detected=…)` selects STOP without solving. Recovery requires
-`recover_after_k_solves` consecutive good solves. The supervisor currently
-checks the solver's `solve_time_s`, not the full filter call. For the racing
+`recover_after_k_solves` consecutive good solves. The supervisor checks the
+full filter-call deadline from entry to the supervision decision, including
+tightening and solve. The reported `solve_time_s` remains solve-only. For the racing
 and differential-drive controllers, STOP uses straight braking or zero
 Twist, respectively, instead of TERMINAL feedback (see §8).
 

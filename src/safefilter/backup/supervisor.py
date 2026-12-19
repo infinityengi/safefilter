@@ -62,8 +62,9 @@ class BackupSupervisor:
     ) -> tuple[FilterMode, ReasonCode]:
         """Return the action tier and reason for one control tick.
 
-        Pass the raw acados status, solve time in seconds, maximum slack in metres,
-        and residual norm. Set ``nan_detected`` for a nonfinite input or iterate.
+        Pass the raw acados status, elapsed time for the deadline check (in
+        ``solve_time_s``), maximum slack in metres, and residual norm. Set
+        ``nan_detected`` for a nonfinite input or solver diagnostic.
         An exhausted plan cannot supply a backup action, but does not disqualify
         a successful solve. Backup tiers can only escalate until nominal recovery.
         Certainty below ``certainty_min`` interrupts recovery immediately and

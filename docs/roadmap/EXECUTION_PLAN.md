@@ -77,7 +77,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked-owner`, `blocked-data`, `
 | B3 | Pages workflow allows manual deploy on main (1.3, code only) | A1 | local | done | `yaml.safe_load` parsed the workflow; deploy condition permits push/manual on main only. Deployment and HTTP verification are O2. |
 | B4 | Emergency STOP contract tests (Release Phase 2) | A1 | local | done | Docker `make test` on diff-drive, centreline brake and filter tightening: 44 passed including D43; ROS zero Twist and recovery history covered by A1 colcon. |
 | B5 | Config NaN guards + BACKUP_TAIL spec note; phase B review | B1–B4 | local | done | `make test ARGS='tests/unit/test_smoke.py -k config_rejects'`: 19 passed; strict docs build: No issues found. Phase B review (`3a837f2..1b0cc0a`): no actionable findings. |
-| C1 | Full-call deadline goes to the supervisor | B5 | local | todo | |
+| C1 | Full-call deadline goes to the supervisor | B5 | local | done | Slow-tightening test reproduced NOMINAL before the fix and returned BACKUP_TAIL/DEADLINE_EXCEEDED after; `make verify`: 498 passed, 24 skipped, 6 known warnings (`runs/c1-verify.log`); strict docs build: No issues found. |
 | C2 | Hard-infeasibility metric (status 4 or 9) | B5 | local | todo | |
 | C3 | Lap suite config with realistic step budget | B5 | local | todo | |
 | C4 | Failure-replay tool (`benchmarks/replay_episode.py`) | B5 | local | todo | |
@@ -205,13 +205,16 @@ and ticks the matching checkbox in `RELEASE_PLAN.md`**.
 
 ### C1: Full-call deadline
 **Files:** `src/safefilter/filter.py` (~L285–340), `tests/unit/test_filter_tightening.py`.
-- [ ] Failing test `test_slow_preprocessing_triggers_deadline`: a tightening module whose
-      `__call__` sleeps `1.5 × deadline_s` with a fast solver → `result.mode is not FilterMode.NOMINAL`
+- [x] Failing test `test_slow_preprocessing_triggers_deadline`: a tightening module whose
+      `margins` call sleeps `1.5 × deadline_s` with a fast solver → `result.mode is not FilterMode.NOMINAL`
       and the reason names the deadline.
-- [ ] Implement: pass `time.perf_counter() - start` (elapsed since `filter()` entry, measured
+- [x] Implement: pass `monotonic() - start` (elapsed since the filter tick begins, measured
       immediately before `self._supervisor.update`) as the supervisor's time input; keep the
       solve-only time in the result/StepRecord `solve_time_s`. Offline configs (deadline 120 s) unaffected.
-- [ ] `make verify` green; update README/spec deadline wording ("full filter-call deadline"). Commit.
+- [x] `make verify` green; update README/spec deadline wording ("full filter-call deadline"). Commit.
+
+Ruling: use the existing monotonic clock so the duration has the same start
+as `total_time_s`; preserve STOP on a nonfinite solver time separately.
 
 ### C2: Hard-infeasibility metric
 **Files:** `benchmarks/summarize_runs.py`, `benchmarks/stats.py`, tests in `tests/unit/test_summarize_runs.py`.

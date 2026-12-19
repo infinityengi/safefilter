@@ -330,13 +330,13 @@ class SafetyFilter:
 
         mode, reason = self._supervisor.update(
             status=status,
-            solve_time_s=solve_time_s,
+            solve_time_s=monotonic() - start,
             max_slack=max_slack,
             residual=residual,
             plan_exhausted=self._next == self.config.horizon,
             certainty=certainty if self.config.use_certainty_constraint else 1.0,
             estimate_stale=stale,
-            nan_detected=invalid,
+            nan_detected=invalid or not isfinite(solve_time_s),
         )
         if mode is FilterMode.NOMINAL:
             if self._modules or self._gate_only:
