@@ -91,7 +91,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked-owner`, `blocked-data`, `
 | D7 | Full M11 sweep: 30 × 4 | D6 | workstation | todo | |
 | D8 | Demo 2 media + M11 docs; phase D review | D7 | local | todo | |
 | E1 | Packaging + notebook receipts | C5 | local | done | `uv build`: sdist/wheel 0.1.0; fresh `/tmp/wh` import printed `0.1.0`; `uv run --no-sync --extra viz pytest -q tests/unit/test_notebooks.py`: 1 passed. |
-| E2 | CLAIX runbook for the owner | C5 | local | todo | |
+| E2 | CLAIX runbook for the owner | C5 | local | done | `slurm/RUNBOOK.md`; `uv run --no-sync --extra bench python -m slurm.sweep count`: M8 368 episodes = 23 tasks; paired M7 = 6 tasks/threshold; lap suite = 65 tasks per suite. `git diff --check` clean. Ruling: `HANDOFF/slurm/README.md` is absent; used `slurm/README.md`'s historical recovery section instead. Cost if wrong: could omit an owner-only transfer detail, so the runbook requires verified source paths and stops on missing provenance. |
 | E3 | 6-page technical report (`paper/`) | D8 | local/workstation | todo | |
 | E4 | 9 slides (`slides/`) | E3 | local | todo | |
 | E5 | ≤ 90 s video | D8 | local | todo | |
