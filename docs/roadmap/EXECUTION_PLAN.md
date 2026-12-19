@@ -70,7 +70,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked-owner`, `blocked-data`, `
 | ID | Task | Deps | Where | Status | Evidence |
 |---|---|---|---|---|---|
 | A0 | Baseline commit of prior work + this plan | — | local | done | Baseline `e22f0e3`; plan committed next. |
-| A1 | Green baseline gates | A0 | local | todo | |
+| A1 | Green baseline gates | A0 | local | done | Locked `uv sync` succeeded; `UV_NO_SYNC=1 make verify-host`: 376 passed, 141 skipped; `make verify`: 493 passed, 24 skipped, 6 known warnings; `make docker-build-ros` + fresh colcon gate: 21 tests, 0 errors/failures/skips (`runs/a1-colcon.Hkfof7`); `zensical build --strict`: No issues found; `git diff --check` clean. |
 | A2 | Correct architecture diagram and README details | A1 | local | todo | |
 | B1 | Verify missing-seed accounting (Release Phase 1.1) | A1 | local | todo | |
 | B2 | Clean-clone demo + ensemble preflight (1.2) | A1 | local | todo | |
@@ -115,14 +115,27 @@ Status values: `todo`, `in-progress`, `done`, `blocked-owner`, `blocked-data`, `
 ## Phase A — stabilize
 
 ### A1: Green baseline gates
-- [ ] `uv sync --locked --extra dev --extra bench --extra docs --extra viz`
-- [ ] `UV_NO_SYNC=1 make verify-host` → expect exit 0 (last known: 376 passed, 141 skipped).
-- [ ] `make docker-build` if `docker image inspect safefilter:dev` fails; then `make verify`
+- [x] `uv sync --locked --extra dev --extra bench --extra docs --extra viz`
+- [x] `UV_NO_SYNC=1 make verify-host` → expect exit 0 (last known: 376 passed, 141 skipped).
+- [x] `make docker-build` if `docker image inspect safefilter:dev` fails; then `make verify`
       → exit 0 (last known: 493 passed, 24 skipped; 6 acados `W_e` warnings are known).
-- [ ] ROS gate: `make docker-build-ros` if needed, then
-      `docker run --rm -v "$PWD":/ws/safefilter safefilter:jazzy bash -lc "cd ros2_ws && colcon build --symlink-install && colcon test && colcon test-result --verbose"` → 0 errors/failures.
-- [ ] Docs gate passes; `git diff --check` clean.
-- [ ] Any failure: use superpowers:systematic-debugging, fix, re-run. Record counts in Evidence. Commit.
+- [x] ROS gate: `make docker-build-ros` if needed. Use a fresh output directory so
+      `colcon test-result` does not count saved reports from earlier runs:
+      ```bash
+      docker run --rm -v "$PWD":/ws/safefilter safefilter:jazzy bash -lc '
+        mkdir -p runs && gate=$(mktemp -d "$PWD/runs/a1-colcon.XXXXXX") && cd ros2_ws &&
+        colcon --log-base "$gate/log" build --build-base "$gate/build" --install-base "$gate/install" --symlink-install &&
+        colcon --log-base "$gate/log" test --build-base "$gate/build" --install-base "$gate/install" &&
+        colcon test-result --test-result-base "$gate/build" --verbose
+      '
+      ```
+      Expect 0 errors/failures.
+- [x] Docs gate passes; `git diff --check` clean.
+- [x] Any failure: use superpowers:systematic-debugging, fix, re-run. Record counts in Evidence. Commit.
+
+Ruling: declare and install `nav2_msgs` in base Jazzy rather than skip trial-runner
+tests, and isolate colcon output rather than delete old reports. The added ROS
+dependency is limited to the message package; the full Nav2 stack remains sim-only.
 
 ### A2: Correct architecture diagram and README details
 **Files:** `docs/design/spec.md` §3 (ASCII diagram + text), `docs/assets/architecture.svg`,
