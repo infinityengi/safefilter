@@ -11,9 +11,10 @@ from pathlib import Path
 
 _MODES = ("unfiltered", "filtered", "unfiltered-delay", "filtered-delay")
 _ROOT = Path(__file__).resolve().parents[1]
-# Nav2 startup hangs happen before any goal is sent, so the robot never moved.
+# Startup hangs happen before any goal is sent, so the robot never moved.
 _BRINGUP_ERRORS = frozenset(
     {
+        "Timed out waiting for MCAP subscriptions on the command chain",
         "Timed out waiting for Nav2",
         "Timed out waiting for navigator lifecycle state",
         "Timed out waiting for the navigator to activate",

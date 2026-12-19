@@ -54,12 +54,17 @@ def _write_attempt(pair: Path, number: int, manifest: dict) -> Path:
     return path
 
 
-def test_sweep_retries_a_nav2_bringup_failure_and_keeps_it(sweep, tmp_path: Path) -> None:
-    failed = _write_attempt(
-        tmp_path,
-        1,
-        {"outcome": "failed", "error": "Timed out waiting for the navigator to activate"},
-    )
+@pytest.mark.parametrize(
+    "error",
+    [
+        "Timed out waiting for the navigator to activate",
+        "Timed out waiting for MCAP subscriptions on the command chain",
+    ],
+)
+def test_sweep_retries_a_nav2_bringup_failure_and_keeps_it(
+    sweep, tmp_path: Path, error: str
+) -> None:
+    failed = _write_attempt(tmp_path, 1, {"outcome": "failed", "error": error})
     assert not sweep._has_completed_manifest(tmp_path)
     assert failed.exists()
 
