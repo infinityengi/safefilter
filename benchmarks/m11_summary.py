@@ -10,9 +10,15 @@ from pathlib import Path
 from statistics import mean
 
 import numpy as np
-from export_ros_contacts import _read_bag as _read_contacts
-from export_ros_timing import _read_bag as _read_timing
-from m11_clearance import WAFFLE_RADIUS_M, min_clearance
+
+if __package__:
+    from .export_ros_contacts import _read_bag as _read_contacts
+    from .export_ros_timing import _read_bag as _read_timing
+    from .m11_clearance import WAFFLE_RADIUS_M, min_clearance
+else:
+    from export_ros_contacts import _read_bag as _read_contacts
+    from export_ros_timing import _read_bag as _read_timing
+    from m11_clearance import WAFFLE_RADIUS_M, min_clearance
 
 _MODES = ("unfiltered", "filtered", "unfiltered-delay", "filtered-delay")
 _FIELDS = (
