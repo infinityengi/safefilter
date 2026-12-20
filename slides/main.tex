@@ -1,0 +1,140 @@
+\documentclass[aspectratio=169]{beamer}
+\usepackage{booktabs}
+\graphicspath{{../runs/release-figures/}}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+\newcommand{\resultlink}[1]{%
+  \href{https://github.com/infinityengi/safefilter/blob/main/docs/results.md}{\scriptsize Source: results.md, #1}}
+\title{SafeFilter}
+\subtitle{Predictive command filtering in simulation}
+\author{SafeFilter project}
+\date{}
+\begin{document}
+
+\begin{frame}
+ \titlepage
+ \centering
+ \href{https://github.com/infinityengi/safefilter/blob/main/docs/assets/hero_spielberg.gif}%
+ {Watch the historical Spielberg replay (provenance not reverified)}
+\end{frame}
+
+\begin{frame}{The gap: a proposal is not an actuator command}
+ \begin{block}{Leave the proposer in place}
+  A racing policy optimizes progress; Nav2 computes navigation commands.
+  The filter checks a rollout and replaces the first command when needed.
+ \end{block}
+ \begin{block}{Ask two separate questions}
+  Does predictive filtering help against bypass? Do added uncertainty
+  margins improve on the nominal predictive filter?
+ \end{block}
+ \begin{block}{Measure both safety and usefulness}
+  Count adverse episodes and failures, progress, intervention and time.
+  A stationary vehicle is not evidence of useful autonomy.
+ \end{block}
+\end{frame}
+
+\begin{frame}{From estimated state to applied command}
+ \centering
+ \includegraphics[width=\linewidth,height=.75\textheight,keepaspectratio]{architecture.pdf}
+\end{frame}
+
+\begin{frame}{Make the smallest acceptable command change}
+ \[
+ \min_{x,u}\|u_0-u^{p}\|_R^2+\ell_{\rm reg}
+ \quad
+ \text{s.t. }\ x_{i+1}=f_i(x_i,u_i),\
+ h_j(x_i,u_i)+m_{ij}\le 0,\ x_N\in\mathcal X_f .
+ \]
+ \begin{itemize}
+  \item Nominal argument: shift a feasible plan and append a terminal
+        action, assuming exact dynamics and an invariant terminal set.
+  \item Add margins for model residuals, estimator covariance and residual
+        delay. These do not imply a joint risk bound.
+  \item On rejected solves: stored tail, terminal feedback or emergency
+        STOP, depending on the supervisor state.
+ \end{itemize}
+\end{frame}
+
+\begin{frame}{Demo 1: reported historical racing protocol}
+ \begin{columns}[T,onlytextwidth]
+  \column{.45\linewidth}
+  \begin{itemize}
+   \item Reuse the proposal policy and share episode seeds across variants.
+   \item Compare bypass, nominal PSF, full tightening and ablations.
+   \item Fixed-duration progress is not a lap time.
+   \item Original source and artifacts are not reconciled with this checkout.
+  \end{itemize}
+  \column{.54\linewidth}
+  \includegraphics[width=\linewidth,height=.64\textheight,keepaspectratio]{fig1_track.pdf}
+ \end{columns}
+ \resultlink{sections 1 and 3}
+\end{frame}
+
+\begin{frame}{Reported violations: bypass versus nominal versus full}
+ \begin{columns}[T,onlytextwidth]
+  \column{.50\linewidth}
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{lrrr}
+   \toprule
+   Suite & Bypass & Nominal & Full \\
+   \midrule
+   Spielberg & 50/50 & 1/50 & 1/50 \\
+   Hockenheim & 50/50 & 0/50 & 0/50 \\
+   Wet + outage & 30/30 & 5/30 & 6/30 \\
+   \bottomrule
+  \end{tabular}
+  \par\medskip
+  Full means quadrature tightening. In the shock suite, Minkowski had
+  2/30 violations, but neither full variant established superiority over
+  nominal in the adjusted paired tests.
+  \column{.49\linewidth}
+  \includegraphics[width=\linewidth]{violations_vs_interventions_spielberg.pdf}
+ \end{columns}
+ \medskip
+ \resultlink{sections 3.2--3.4 (historical, not reverified)}
+\end{frame}
+
+\begin{frame}{Timing cost and the wet-surface diagnostic}
+ \begin{columns}[T,onlytextwidth]
+  \column{.46\linewidth}
+  \begin{itemize}
+   \item Spielberg p99 full-call: 21.58 ms nominal, 33.43 ms quadrature.
+   \item Solve-only p99: 21.53 ms and 21.66 ms, respectively.
+   \item Reported joint coverage was 0.952, but the marginal gate was
+         missed and certainty rose on wet data.
+  \end{itemize}
+  \column{.53\linewidth}
+  \includegraphics[width=\linewidth,height=.60\textheight,keepaspectratio]{ensemble_reliability.pdf}
+ \end{columns}
+ \resultlink{sections 2 and 3.2 (historical, not reverified)}
+\end{frame}
+
+\begin{frame}{Demo 2: local Gazebo, no collision contrast}
+ \begin{itemize}
+  \item 30 scenarios across four modes: 120/120 pairs reached the goal,
+        with 17 additional pre-goal timeout attempts retained.
+  \item Zero measured D3 collisions in either arm. No observed reduction.
+  \item Filtered p99 tick time: 3.19 ms (no delay), 3.59 ms (delay);
+        no-delay filter averaged 49.97 Hz, below the 50 Hz target.
+  \item Delay was injected after the filter; measured delay exceeded
+        the 80 ms bound, reaching 83.6 ms.
+ \end{itemize}
+ \resultlink{section 8 (local simulation)}
+\end{frame}
+
+\begin{frame}{What can be reproduced now}
+ \begin{itemize}
+  \item Run the clean-clone synthetic smoke or replay a recorded episode.
+  \item Inspect the benchmark manifest, compare aligned seeds and keep
+        missing episodes adverse.
+  \item STOP and terminal feedback are separate commands; neither the
+        replay nor the nominal feasibility argument validates hardware.
+  \item Historical claims need recovered artifacts. The proposed paired
+        simulation study is not yet a result or a release gate.
+ \end{itemize}
+ \centering
+ \href{https://github.com/infinityengi/safefilter}{Repository and reproduction instructions}
+\end{frame}
+\end{document}
