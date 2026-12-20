@@ -10,6 +10,18 @@ or a case where the filter makes things worse is a valid outcome.
 baseline `2c959b8`. An exploratory local comparison was interrupted; do not cite
 it, infer counts from it, or treat the existing test scenes as unseen data.
 
+**Baseline recheck (no new simulation):** All 137 M11 attempt manifests match
+the aggregate counts: 120 successful scenario/mode pairs after 17 pre-goal
+timeouts. Using the two `bt_navigator` navigation start/success log stamps
+within each successful run, the paired median filtered-minus-unfiltered
+duration was +0.750 s without delay (3 faster, 0 tied, 27 slower) and +0.600 s
+with delay (1 faster, 0 tied, 29 slower); no missing duration pairs. These are
+log-clock durations, not simulation time. The precomputed CSV has only
+per-mode clearance minima; defer paired clearance to bag analysis. The
+collision contrast remains null. Local receipt:
+`runs/advantage-20261220T000824Z/baseline.md`. The proposed mechanism
+benchmark was not implemented or run.
+
 **Architecture:** start with recorded evidence, then run a small paired benchmark
 outside ROS. Compare with a competent braking rule before spending time on Gazebo.
 Use the existing differential-drive model, acados backend, and statistics helpers.
