@@ -92,7 +92,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked-owner`, `blocked-data`, `
 | D8 | Demo 2 media + M11 docs; phase D review | D7 | local | done | `make_ros_media.py` scenario 0 filtered bag → `docs/assets/gazebo_replay.gif` (50 frames, visually checked); `docs/results.md` §8 + STATUS M11 notes (state unchanged); strict docs build: No issues found. Phase D review (`5674293..4fb9d21`): two findings accepted — docs count corrected to 17 failed attempts (12 MCAP); sweep now treats an attempt whose launcher ended without a terminal manifest as final (possible post-goal kill). `test_m11_sweep.py`: 10 passed; real sweep 120/120 pairs complete; `make verify-host`: 400 passed, 143 skipped; strict docs build: No issues found. |
 | E1 | Packaging + notebook receipts | C5 | local | done | `uv build`: sdist/wheel 0.1.0; fresh `/tmp/wh` import printed `0.1.0`; `uv run --no-sync --extra viz pytest -q tests/unit/test_notebooks.py`: 1 passed. |
 | E2 | CLAIX runbook for the owner | C5 | local | done | `slurm/RUNBOOK.md`; `uv run --no-sync --extra bench python -m slurm.sweep count`: M8 368 episodes = 23 tasks; paired M7 = 6 tasks/threshold; lap suite = 65 tasks per suite. `git diff --check` clean. Pendrive package at `E:\\safefilter-claix-2026-12-19` independently passed all 50 `SHA256SUMS` entries. Ruling: `HANDOFF/slurm/README.md` is absent; used `slurm/README.md`'s historical recovery section instead. Cost if wrong: could omit an owner-only transfer detail, so the runbook requires verified source paths and stops on missing provenance. |
-| E3 | 6-page technical report (`paper/`) | D8 | local/workstation | todo | |
+| E3 | ≤ 6-page technical report (`paper/`) | D8 | local | done | IEEEtran `latexmk -pdf`; `pdfinfo`: 3 pages; rendered and checked the result tables and figures. Historical source and local evidence are separated. |
 | E4 | 9 slides (`slides/`) | E3 | local | todo | |
 | E5 | ≤ 90 s video | D8 | local | done | `bash scripts/make_video.sh`; `ffprobe`: 19.000 s, H.264, 960×540; decoded without errors and checked both evidence captions. |
 | E6 | Consistency pass + release-candidate checklist; phase E review | E1–E5 | local | todo | |
@@ -318,10 +318,25 @@ runs after that decision and does not need a second supervisor.
       `runs/_archive/claix-<date>/`. Commit.
 
 ### E3: Report
-- [ ] `paper/main.tex` (IEEEtran, ≤ 6 pages) using spec §16 structure and existing figures in
+- [x] `paper/main.tex` (IEEEtran, ≤ 6 pages) using spec §16 structure and existing figures in
       `docs/assets/`. Every number cites its source table; historical numbers labelled historical.
-      Build: `docker run --rm -v "$PWD":/w -w /w/paper texlive/texlive:latest latexmk -pdf main.tex`
-      (pull on the workstation if slow). Check page count ≤ 6 with `pdfinfo`.
+      Build from the repository root with `rsvg-convert`, `latexmk`, IEEEtran,
+      Beamer, and `pdfinfo` installed. On Ubuntu, the packages are `librsvg2-bin`,
+      `latexmk`, `texlive-publishers`, `texlive-latex-recommended`,
+      `texlive-fonts-recommended`, `texlive-pictures`, and `poppler-utils`.
+      ```bash
+      mkdir -p runs/release-figures/{paper,slides}
+      for figure in architecture fig1_track fig5_timing ensemble_reliability violations_vs_interventions_spielberg; do
+          rsvg-convert -f pdf "docs/assets/$figure.svg" -o "runs/release-figures/$figure.pdf" || exit
+      done
+      for doc in paper slides; do
+          (cd "$doc" && latexmk -pdf -halt-on-error -outdir="../runs/release-figures/$doc" main.tex) || exit
+          pdfinfo "runs/release-figures/$doc/main.pdf" | grep '^Pages:'
+      done
+      ```
+      Check the report page count is ≤ 6. The minimal local container avoids
+      downloading the full TeX Live image. Reviewed PDFs for the site are
+      copied to `docs/assets/report.pdf` and `docs/assets/slides.pdf`.
 
 ### E4: Slides
 - [ ] `slides/main.tex` (Beamer, 9 frames) following the report; same build; `pdfinfo` → 9 pages.
@@ -335,7 +350,17 @@ runs after that decision and does not need a second supervisor.
 - [ ] Grep README/docs/paper/slides for "guarantee|certif|hardware|validated" and fix any overclaim.
 - [ ] STATUS.md Notes updated per card (met/missed/unverified); no state set to `done`.
 - [ ] `CHANGELOG.md` "Unreleased" lists changes. Full gates (A1) green. Phase E review. Commit.
-- [ ] Overwrite `HANDOFF.md`: "Release candidate ready; owner items O1–O7 open".
+- [ ] Overwrite `HANDOFF.md` with the release candidate state and open owner items.
+
+**Release-candidate checklist:** Build the PDFs from `paper/main.tex` and
+`slides/main.tex` using the committed SVG assets, rerender the demo reel if
+its input assets change, and check the page/duration limits. Confirm that the
+host, Docker/acados, Jazzy colcon and strict docs gates pass. Keep the local
+smoke and Gazebo evidence separate from the historical racing tables, retain
+all failed attempts, and call out missed or unverified milestone criteria in
+STATUS. This is a simulation research preview: O1–O7 below remain owner
+actions, not prerequisites to describing the verified local artifacts as a
+candidate. No push, tag, publication or milestone sign-off is implied.
 
 ## Phase G — after the owner returns CLAIX data
 
