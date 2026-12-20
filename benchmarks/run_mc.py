@@ -82,6 +82,7 @@ def _mpc_config(cfg: DictConfig) -> FilterConfig:
         use_latency_tightening=False,
         use_estimation_tightening=False,
         use_certainty_constraint=False,
+        certainty_threshold=cfg.get("certainty_threshold", defaults.certainty_threshold),
         soft_speed_cap_mps=cfg.get("soft_speed_cap_mps", defaults.soft_speed_cap_mps),
     )
 

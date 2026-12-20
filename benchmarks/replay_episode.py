@@ -79,7 +79,8 @@ def main() -> None:
         cfg,
         replay_seed=seed,
         replay_track=track,
-        expected_ensemble_hashes=resolved.get("ensemble_artifacts_sha256", {}),
+        # Manifests written before the digest field existed cannot be checked here.
+        expected_ensemble_hashes=resolved.get("ensemble_artifacts_sha256"),
         trace_step=capture,
     )
     if not rows:
