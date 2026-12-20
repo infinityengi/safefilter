@@ -135,7 +135,7 @@ for ensemble setup and verification.
 |---|---|
 | ![Filter timing breakdown and solve CDF](docs/assets/fig5_timing.svg) | ![Residual ensemble Bonferroni reliability curve](docs/assets/ensemble_reliability.svg) |
 
-![Replay of unfiltered SAC vs. safefilter under compounding wet hairpin and GNSS outage](docs/assets/hero_shock.gif)
+![Historical replay of unfiltered SAC vs. safefilter under compounding wet hairpin and GNSS outage](docs/assets/hero_shock.gif)
 
 ## Limitations
 
@@ -148,20 +148,19 @@ for ensemble setup and verification.
   cells, especially on coarsened large maps. Goal completion alone does not establish
   collision clearance, delay accuracy or real-time performance.
 - **Compounding wet + GNSS tunnel shock:** historical reports list `6/30` violations for `M_full_quad`, versus `2/30` for `M_full_mink` and `3/30` for `B4_oracle_mpc`. The reported `mu=0.4` condition still needs manifest verification; fewer observed failures do not establish superiority.
-- **Wall-time overhead outside the solver:** `M_full_quad` acados solve `p50` is `9.19–9.43 ms`, but total `SafetyFilter.filter()` `p50` is `20.66–20.89 ms` (vs. `8.97–9.47 ms` for `B2_nominal_psf`) because ensemble rollout and tightening run in pure Python/NumPy (`~11.5 ms`).
-- **Ensemble OOD detection:** out-of-distribution AUROC (`0.5728` Hockenheim, `0.2141` Nuerburgring, `0.0751` wet) is below the `0.70` target gate; ensemble spread is strictly additive/conservative and never relaxes constraints.
-- **Standstill EKF-noise drift:** the sole `M_full_quad` Spielberg violation (`episode_0022`) occurred after safely entering `STOP` near `n = -4.945 m`, where EKF velocity noise (`vx_hat`) interacting with `5000 N/(m/s)` standstill damping caused slow Brownian drift across `-5.00 m` after ~40 s.
+- **Wall-time overhead outside the solver:** historical Spielberg `M_full_quad` solve/full-call `p50` was `9.19/20.76 ms`, compared with `8.92/8.97 ms` for `B2_nominal_psf` in the same suite ([results §3.2](docs/results.md)).
+- **Ensemble OOD detection:** historically reported AUROC (`0.5728` Hockenheim, `0.2141` Nuerburgring, `0.0751` wet) missed the `0.70` target gate. Ensemble spread does not relax constraints.
+- **Standstill EKF-noise drift:** the historical Spielberg failure analysis associates the `M_full_quad` violation after entering `STOP` with drift near the track boundary. It has not been replayed from the original artifacts.
 
-## Roadmap / not yet done
+## Simulation release
 
-- **Demo 2 (M11 ROS 2 Jazzy + Nav2):** `safefilter_node` and launch watchdog tests pass, while 30–120 Gazebo Harmonic trials remain to be executed.
-- **Deliverables (M12):** 6-page IEEEtran paper, 9-slide deck, ≤ 90 s video, and top-to-bottom Google Colab verification of `notebooks/01_safety_filter_from_scratch.ipynb`.
-- **Performance:** Cython/C++ vectorization of the per-step ensemble rollout and tightening path to bring total `filter()` latency closer to the ~9 ms solver `p50`.
-- **Milestone sign-off:** all cards are at `agent-done` or `awaiting-compute` in [`docs/roadmap/STATUS.md`](docs/roadmap/STATUS.md) pending user sign-off to `done`.
+- **Demo 2 (M11):** the [local Gazebo sweep](docs/results.md#8-m11-ros-2-gazebo-trials-simulation-local-pc) reached all 120 scenario–mode goals after retries. Neither arm had a measured collision; the no-delay filtered mode missed the update-rate gate.
+- **Release materials:** [technical report (PDF)](docs/assets/report.pdf), [slides (PDF)](docs/assets/slides.pdf), and [simulation demo reel (MP4)](docs/assets/demo.mp4).
+- **Open gates:** historical CLAIX provenance, Colab Run All, Pages deployment, controls review, and owner sign-off remain open. See the [milestone board](docs/roadmap/STATUS.md).
 
 ## Claims policy
 
-Only the nominal predictive safety filter with an exact model and invariant terminal set carries a recursive feasibility theorem. Learned, tightened, and delayed configurations require empirical evaluation with appropriate confidence bounds and paired statistical tests. Demos illustrate simulation behavior; they do not establish safety or certify hardware. See [`docs/design/spec.md`](docs/design/spec.md#12-claims-policy-what-we-may-say).
+The nominal recursive feasibility argument assumes a feasible initial plan, exact dynamics, compatible prediction stages, an invariant terminal set, and admissible applied inputs. It does not cover learned margins, delay mismatch, soft constraints, or fallback commands. Demos illustrate simulation behavior; they do not establish safety or certify hardware. See [`docs/design/spec.md`](docs/design/spec.md#12-claims-policy-what-we-may-say).
 
 ## Citation
 

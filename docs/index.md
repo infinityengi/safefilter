@@ -12,6 +12,7 @@ and state-estimator covariance.
 - Python interface: [API reference](api/core.md)
 - Design: [specification](design/spec.md) · [decisions](design/decisions.md)
 - Background: [research guide](research/guide.md)
+- Release materials: [Technical report (PDF)](assets/report.pdf) · [Slides (PDF)](assets/slides.pdf) · [Simulation reel (MP4)](assets/demo.mp4)
 
 ## First simulation
 
@@ -19,6 +20,14 @@ and state-estimator covariance.
 
 This short paired run demonstrates the simulation pipeline, not relative safety.
 [Run it yourself](GETTING_STARTED.md#6-create-a-smoke-test-replay).
+
+## Local Gazebo sweep (Demo 2)
+
+![Filtered Gazebo replay showing odometry and the local costmap](assets/gazebo_replay.gif)
+
+All planned scenario–mode goals were reached after retries. Neither arm had
+a measured collision, and the no-delay filtered mode missed the update-rate
+target. See the [local Gazebo results](results.md#8-m11-ros-2-gazebo-trials-simulation-local-pc).
 
 ## Historical benchmark highlights (Demo 1)
 

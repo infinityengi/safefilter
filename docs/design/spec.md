@@ -546,6 +546,12 @@ React component) placed in `docs/assets/` and embedded in the Zensical page.
 
 ### 16.4 Video (≤ 90 s; build-plan storyboard, ~75 s)
 
+The storyboard below is a design target, not a record of what happened. The
+simulation release reel uses available replays: synthetic smoke, historical
+Spielberg (not reverified), and one filtered Gazebo trial. The local Gazebo
+sweep showed no unfiltered collision, so the proposed collision-contrast shot
+is not in the reel.
+
 | Time | Shot |
 |---|---|
 | 0:00–0:08 | Split screen: unfiltered SAC leaves Spielberg T3; filtered car holds the line |
