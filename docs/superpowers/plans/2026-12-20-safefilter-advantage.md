@@ -6,9 +6,11 @@ Show a reader **when replacing a proposed command with SafeFilter's command chan
 the outcome, compared with what, and at what cost**. A reproducible null result
 or a case where the filter makes things worse is a valid outcome.
 
-**Status:** local study measured; not a change to the release gates. Planning
-baseline `2c959b8`. An exploratory local comparison was interrupted; do not cite
-it, infer counts from it, or treat the existing test scenes as unseen data.
+**Status:** complete for the local study and archived ROS comparison. The
+optional new ROS stress suite was not authorized or run. Release gates are
+unchanged. Planning baseline `2c959b8`. An exploratory local comparison was
+interrupted; do not cite it, infer counts from it, or treat the existing test
+scenes as unseen data.
 
 **Baseline recheck (no new simulation):** All 137 M11 attempt manifests match
 the aggregate counts: 120 successful scenario/mode pairs after 17 pre-goal
@@ -17,8 +19,8 @@ within each successful run, the paired median filtered-minus-unfiltered
 duration was +0.750 s without delay (3 faster, 0 tied, 27 slower) and +0.600 s
 with delay (1 faster, 0 tied, 29 slower); no missing duration pairs. These are
 log-clock durations, not simulation time. The precomputed CSV has only
-per-mode clearance minima; defer paired clearance to bag analysis. The
-collision contrast remains null. Local receipt:
+per-mode clearance minima; the paired reanalysis is below. The collision
+contrast remains null. Local receipt:
 `runs/advantage-20261220T000824Z/baseline.md`.
 
 ## Local study results
@@ -73,6 +75,68 @@ in the receipt and paired CSV traces. No filtered adverse counterexample
 was observed on these measured scenes. This shows an intervention mechanism
 and a bounded mobility result, not typical driving performance, hardware
 performance or superiority over a navigation stack.
+
+## Archived ROS results
+
+Source `0ef6d72` reanalysed the original M11 MCAP bags without launching Gazebo.
+Use `ros-reviewed/{ros_trials,ros_pairs,ros_modes,ros_deltas}.csv` in the local
+receipt. The initial `ros/` tables are retained but superseded. All 137 attempts
+are present: 120 goal successes and 17 pre-goal failures (12 MCAP subscription,
+3 Nav2 ready, 2 navigator activation timeouts). Counts and all-attempt delay
+statistics reconcile to the original sweep CSV.
+
+| Injected delay | Metric | Measured / planned pairs | Median filter minus bypass | Better / tied / worse |
+|---|---|---:|---:|---:|
+| Off | Minimum sampled clearance | 30/30 | +0.534 mm | 16 / 0 / 14 |
+| On | Minimum sampled clearance | 29/30 | +0.523 mm | 16 / 0 / 13 |
+| Off | Log-clock goal duration | 30/30 | +0.750 s | 3 / 0 / 27 |
+| On | Log-clock goal duration | 30/30 | +0.600 s | 1 / 0 / 29 |
+
+| Mode | Goals / attempts | Covered clearance goals | Median per-goal minimum (mm) | Median log duration (s) | Active delay out of band / samples; max (ms) |
+|---|---:|---:|---:|---:|---:|
+| Unfiltered | 30/36 | 30 | 106.44 | 13.401 | n/a |
+| Filtered | 30/35 | 30 | 100.67 | 14.375 | n/a |
+| Unfiltered-delay | 30/35 | 30 | 100.15 | 14.025 | 138/8,401; 81.343 |
+| Filtered-delay | 30/31 | 29 | 103.39 | 15.025 | 311/21,488; 83.572 |
+
+Active-goal measurements use the executing-to-succeeded status window for a
+single goal ID on the bag clock. Filtered-delay scenario 0 had a successful
+log but no qualifying status window; its active commands and clearance are
+missing, not zero. Covered clearance requires at least two mapped odometry
+samples, no unmapped samples and at most 200 ms between samples or to either
+window edge. Dynamic map transforms must be causal and at most 1 s old on the
+message-header clock. Partial minima are not paired. Contact messages are
+counted over whole bags: all recorded contact pairs were ground pairs. No D3
+overlaps were sampled in the 119 covered goals, and the roughly half-millimetre
+clearance shifts did not establish a collision reduction.
+
+| Active command evidence | Filtered | Filtered-delay |
+|---|---:|---:|
+| Goals with proposal, filter output and flag telemetry | 30/30 | 29/30 |
+| Changes / matched proposals (all active filter outputs) | 1,727/21,332 (21,420) | 1,782/21,422 (21,489) |
+| True flags / active flag samples | 457/21,420 | 435/21,489 |
+| Agreement / outputs matched to both a proposal and a flag | 19,974/21,332 | 20,007/21,419 |
+| Final command changes / matched monitor inputs (all active final outputs) | 7,609/14,250 (14,250) | 5,390/11,698 (13,865) |
+
+The corresponding downstream changes without the filter were 0/9,805 with
+delay off and 709/8,385 with delay on. For filtered-delay, 2,167 final outputs
+had conflicting monitor inputs at the same recorded time and were excluded
+from the match denominator; 3 flag associations were also ambiguous. At
+least 24,936 filter outputs were outside the qualifying goal windows and are
+excluded. `ros_trials.csv` retains per-attempt coverage. Timestamp matches
+do not establish exact command causality, transport drops or collisions
+prevented. For the original all-attempt gate, delay was outside 40–80 ms on
+138/8,401 unfiltered-delay and 537/40,251 filtered-delay samples. The filtered
+no-delay rate remains 49.9724 Hz, below 50 Hz.
+
+**Review and verification:** The reader now excludes conflicting same-time
+commands, requires covered active-goal clearance, separates startup telemetry
+and retains attempts with missing or unreadable bags. The host gate passed
+(424 passed, 143 skipped), and both differential-drive summaries rebuilt
+byte-for-byte in the pinned image without simulating again. The receipt
+includes source and image IDs, versions, commands, `verify-*.log` and
+`SHA256SUMS`. The reviewed findings are for the existing simulated stacks
+only; no new stress suite, CLAIX result, or hardware result is implied.
 
 **Architecture:** start with recorded evidence, then run a small paired benchmark
 outside ROS. Compare with a competent braking rule before spending time on Gazebo.
@@ -162,6 +226,9 @@ the agent sees new outcomes.
   recorded-time join to compare Collision Monitor's input (`cmd_vel_smoothed`)
   against final `cmd_vel`. Use the navigation log clock for goal duration and
   the ROS message-header clock for map-frame odometry transforms, independently.
+  The reviewed extraction uses the action-status goal window for active
+  outputs and flags, excludes conflicting equal-time inputs, and checks
+  odometry and transform coverage before scoring paired clearance.
 
 ## Phase 1 - Extract what the existing evidence actually says
 
@@ -292,18 +359,21 @@ over a cheap alternative, including the cost of false stops.
 **How this serves the primary goal:** distinguishes actual command corrections
 from protection provided by the rest of Nav2.
 
-- [ ] First inspect existing bags only. Follow `benchmarks/m11_summary.py:104-186`
+- [x] First inspect existing bags only. Follow `benchmarks/m11_summary.py:104-186`
   for map-frame odometry and signed clearance, `benchmarks/export_ros_timing.py`
   for bag iteration, and `ros2_ws/src/safefilter_ros/launch/tb3_trial.launch.py`
   for routing. Check topic types, clocks, dropped samples and coverage before
   joining messages. Compare `/cmd_vel_presafe` to the filter output **before**
   injected delay (`/cmd_vel_safe_predelay` in filtered-delay), not just final
   `/cmd_vel`. Corroborate with `/intervention` and inspect downstream overrides.
-- [ ] Produce `ros_pairs.csv` and per-mode intervention, missing-data,
+- [x] Produce `ros_pairs.csv` and per-mode intervention, missing-data,
   clearance, travel-time and delay-exceedance tables. Test joins with shifted
   timestamps and missing transforms. No contact messages alone prove nothing;
   inspect non-ground contact pairs alongside D3. An intervention is not
   evidence that a collision would otherwise have happened.
+
+**Not run (requires separate authorization):**
+
 - [ ] Only if specifically authorized, propose a **separate simulation-only**
   stress suite: short bounded bad-command bursts upstream of the filter or
   matched actuator lag, one factor at a time. Keep the same Nav2 Collision
@@ -340,12 +410,12 @@ checkable, including negative results and the limits of each claim.
   a degenerate bootstrap at zero is not proof of zero risk. Phase 2 is
   descriptive, not independent validation. Test all-tied, reversed-arm and
   missing-seed fixtures; swapping arms must negate the effect.
-- [ ] Run the focused tests and repository lint/format checks on the new
+- [x] Run the focused tests and repository lint/format checks on the new
   files; run `git diff --check`. Verify the output tables can be rebuilt
   from saved episodes without simulating again. Archive a file checksum
   list, source SHA, versions and commands. Commit only reviewed code, protocol
   and concise report; leave raw outputs in `runs/`. No push or milestone sign-off.
-- [ ] Hand back a short report: **"Under [model, commands, seeds], SafeFilter
+- [x] Hand back a short report: **"Under [model, commands, seeds], SafeFilter
   changed [events/n] to [events/n] versus [baseline], at a cost of [progress,
   timing]. [Cases where it failed or tied]. This does not establish [broader
   claim]."** Never call finite simulation a universal proof or hardware
