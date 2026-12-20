@@ -6,7 +6,7 @@ Show a reader **when replacing a proposed command with SafeFilter's command chan
 the outcome, compared with what, and at what cost**. A reproducible null result
 or a case where the filter makes things worse is a valid outcome.
 
-**Status:** proposal only, not results or a change to the release gates. Planning
+**Status:** local study protocol frozen before measurement; not a change to the release gates. Planning
 baseline `2c959b8`. An exploratory local comparison was interrupted; do not cite
 it, infer counts from it, or treat the existing test scenes as unseen data.
 
@@ -19,8 +19,7 @@ with delay (1 faster, 0 tied, 29 slower); no missing duration pairs. These are
 log-clock durations, not simulation time. The precomputed CSV has only
 per-mode clearance minima; defer paired clearance to bag analysis. The
 collision contrast remains null. Local receipt:
-`runs/advantage-20261220T000824Z/baseline.md`. The proposed mechanism
-benchmark was not implemented or run.
+`runs/advantage-20261220T000824Z/baseline.md`.
 
 **Architecture:** start with recorded evidence, then run a small paired benchmark
 outside ROS. Compare with a competent braking rule before spending time on Gazebo.
@@ -63,11 +62,11 @@ the primary metric after seeing results.
 **How this serves the primary goal:** fixes what would count as a benefit before
 the agent sees new outcomes.
 
-- [ ] Read `tests/integration/test_diffdrive_acados.py:46-89` for the seeded
+- [x] Read `tests/integration/test_diffdrive_acados.py:46-89` for the seeded
   scenes and `tests/unit/test_diffdrive_casadi.py:30-71` for pass-through,
   projection and infeasible cases. These test the filtered path; they do not
   by themselves give a paired effect size.
-- [ ] Use `DiffDrive.step(x, u, dt)` (`src/safefilter/models/diff_drive.py:79`),
+- [x] Use `DiffDrive.step(x, u, dt)` (`src/safefilter/models/diff_drive.py:79`),
   `SafetyFilter.reset(x)` and `filter(x, u, monotonic(), context=ctx).u_safe`
   (`src/safefilter/filter.py:234-335`). Copy the integration fixture's
   `AcadosDiffDriveBackend` construction with a fresh temporary build directory.
@@ -77,8 +76,39 @@ the agent sees new outcomes.
   sample period, budgets, outcome rules and exact commands in a new
   `runs/advantage-<UTC timestamp>/` directory. Save the protocol with the
   benchmark code in git before the measured run. Do not edit original evidence.
-- [ ] Reserve seeds 90000-90002 for setup checks only. Stop on a missing
+- [x] Reserve seeds 90000-90002 for setup checks only. Stop on a missing
   backend; do not silently switch solvers, margins or time limits.
+
+### Frozen measurement details
+
+- Each episode is assigned to its scene class before simulation. Contact is
+  sampled at zero, at half-ticks, and at full ticks using the 0.22 m robot disc.
+  Complete means reaching the five-second horizon without contact/failure.
+  Contact, failure and missing are adverse. For clear and passable scenes,
+  progress under 2.0 m along the initial heading is also adverse. Log solver
+  and supervisor failures separately from physical contact.
+- The brake's development ranking counts contacts and failed episodes first,
+  then passable completions meeting the 2.0 m progress target, then threshold
+  size. Phase 3 places the seven remaining discs at 5 m, equally spaced by
+  bearing, each with radius 0.08 m. The holdout is not used for development.
+- Command intervention means maximum absolute change across the two
+  command components exceeds the same numeric pass-through tolerance used
+  by the filter. Log supervisor STOP and other fallbacks separately. Report
+  pooled full-call p99 from individual filtered ticks, not episode p99 averages.
+  This is offline wall-clock timing, not a real-time test.
+- Phase 3's confirmatory comparison is filtered versus threshold brake:
+  adverse on intersecting paths and unsuccessful completion on passable paths.
+  Holm correction covers those two endpoints. Bypass comparisons and Phase 2
+  are descriptive. A mobility advantage also requires no increase in observed
+  hazard adverse counts; it is not evidence of safety equivalence.
+- For existing ROS bag reanalysis, use bag recording timestamps only for
+  command associations. Associate a filter output to the last proposal at or
+  before it within 100 ms. Corroborate against the nearest recorded
+  intervention flag within 5 ms, matching each flag at most once; report
+  coverage and ambiguity rather than filling gaps. Apply the same 100 ms
+  recorded-time join to compare Collision Monitor's input (`cmd_vel_smoothed`)
+  against final `cmd_vel`. Use the navigation log clock for goal duration and
+  the ROS message-header clock for map-frame odometry transforms, independently.
 
 ## Phase 1 - Extract what the existing evidence actually says
 
