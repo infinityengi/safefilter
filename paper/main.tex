@@ -184,19 +184,20 @@ The local TurtleBot3 Waffle sweep paired the same 30 scenarios across four
 modes, with injected delay after filtering in the filtered-delay
 arm~\cite[Sec.~8]{results}. All 120 scenario--mode pairs ultimately reached
 the goal. The 17 additional attempts timed out before goal dispatch; they
-are startup failures, not successful runs or collision-free observations.
-The D3 collision metric uses signed clearance from odometry and obstacle
-geometry alongside available contact information; silence on the contact
-topic is not a clearance measure.
+are startup failures and are inconclusive for task-level clearance. D3
+counts sampled geometric overlap (signed clearance at or below zero) from
+odometry and obstacle geometry where measurable, even if a run is incomplete.
+Contact messages are tabulated separately; silence on that topic is not a
+clearance measure.
 
 \begin{table}[ht]
  \caption{Local Gazebo simulation~\cite[Sec.~8]{results}. Failures are
- pre-goal; collision counts cover completed trials.}
+ pre-goal; D3 counts use available clearance samples.}
  \centering
  \label{tab:gazebo}
  \begin{tabular}{lrrrr}
  \toprule
- Mode & Goals & Failures & Collisions & Tick p99 (ms) \\
+ Mode & Goals & Failures & D3 overlaps & Tick p99 (ms) \\
  \midrule
  Unfiltered & 30 & 6 & 0 & -- \\
  Filtered & 30 & 5 & 0 & 3.19 \\
@@ -207,10 +208,12 @@ topic is not a clearance measure.
 \end{table}
 
 The filtered modes met the $<12$\,ms p99 target, but the filtered no-delay
-mode averaged 49.97\,Hz, below 50\,Hz. The nominal delay band was
-40--80\,ms; 138/8,401 samples in unfiltered-delay and 537/40,251 in
-filtered-delay were outside it. The filtered-delay maximum was
-83.6\,ms~\cite[Sec.~8]{results}. Zero measured collisions in both arms
+mode averaged 49.97\,Hz, below 50\,Hz. The injector queues the smoother
+proposal in unfiltered-delay and the filter output in filtered-delay.
+Of the recorded receipt-to-publication delay samples for released commands,
+138/8,401 in unfiltered-delay and 537/40,251 in filtered-delay were outside
+40--80\,ms. The filtered-delay maximum was 83.6\,ms~\cite[Sec.~8]{results}.
+These are not actuator response times. Zero measured overlaps in both arms
 leaves the incremental collision effect undetermined.
 
 \section{Failure analysis and limitations}
@@ -226,11 +229,17 @@ Neither stochastic margins nor observed fallback behavior establish
 closed-loop safety for unmodeled disturbances or hardware.
 
 \section{Reproduction}
-The repository's \texttt{make bench} entry point accepts
-\texttt{experiment=final\_smoke}; it exercises the current pipeline, not the
-historical racing claim. The execution ledger links the local smoke and
-Gazebo sweep receipts. The CLAIX runbook specifies how to recover and verify
-the inputs needed for a historical re-analysis.
+With the reference Docker image built (\texttt{make docker-build}), run
+the artifact-free two-arm smoke from the repository root:
+\begin{verbatim}
+variants='[B0_no_filter,B2_nominal_psf]'
+make bench ARGS="benchmarks/run_mc.py \
+  experiment=final_smoke \
+  experiment.variants=$variants"
+\end{verbatim}
+This exercises the current pipeline, not the historical racing claim. The
+execution ledger links the local smoke and Gazebo sweep receipts. The CLAIX
+runbook describes recovery and verification of historical inputs.
 
 \begin{thebibliography}{00}
 \bibitem{psf} K. P. Wabersich and M. N. Zeilinger, ``A predictive safety
@@ -243,6 +252,6 @@ disturbances,'' \emph{Automatica}, 2005.
 applications,'' \emph{European Control Conference}, 2019.
 \bibitem{delay} D. Kalaria, Q. Lin, and J. M. Dolan, arXiv:2109.07101.
 \bibitem{results} SafeFilter, ``Benchmark results,'' repository
-\href{https://github.com/infinityengi/safefilter/blob/main/docs/results.md}{\texttt{docs/results.md}}.
+\href{https://github.com/infinityengi/safefilter/blob/e095934b7dcefb91a11f22a69f6a7286103ebadd/docs/results.md}{\texttt{docs/results.md} at \texttt{e095934}}.
 \end{thebibliography}
 \end{document}

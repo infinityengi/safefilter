@@ -95,7 +95,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked-owner`, `blocked-data`, `
 | E3 | ≤ 6-page technical report (`paper/`) | D8 | local | done | IEEEtran `latexmk -pdf`; `pdfinfo`: 3 pages; rendered and checked the result tables and figures. Historical source and local evidence are separated. |
 | E4 | 9 slides (`slides/`) | E3 | local | done | Beamer `latexmk -pdf`; `pdfinfo`: 9 pages; build log has no overfull boxes. Deck links the historical replay rather than embedding animation in the PDF. |
 | E5 | ≤ 90 s video | D8 | local | done | `bash scripts/make_video.sh`; `ffprobe`: 19.000 s, H.264, 960×540; decoded without errors and checked both evidence captions. |
-| E6 | Consistency pass + release-candidate checklist; phase E review | E1–E5 | local | in-progress | `UV_NO_SYNC=1 make verify-host`: 400 passed, 143 skipped; `make verify`: 519 passed, 24 skipped, 6 known warnings (`runs/e6-verify-{host,docker}.log`); fresh Jazzy colcon: 27 tests, 0 errors/failures/skips (`runs/e6-colcon.l9vELU`). |
+| E6 | Consistency pass + release-candidate checklist; phase E review | E1–E5 | local | done | Host: 400 passed, 143 skipped; Docker: 519 passed, 24 skipped, 6 known warnings (`runs/e6-verify-{host,docker}.log`); Jazzy colcon: 27 tests, 0 errors/failures/skips (`runs/e6-colcon.l9vELU`); strict Zensical: No issues found. Phase E review (`fa20065..04f8b16`): all five findings addressed (source revision, D3 denominator, injector timing, exact smoke command and non-overwriting reel rebuild). Revised PDFs: 3/9 pages, no overfull boxes; two-arm smoke: 2 episodes and 16 steps each, B2 0 solver failures; rerendered reel byte-identical. |
 | G1 | Ingest owner-returned CLAIX data; phase G review | O1 | local | blocked-owner | waits for O1 |
 
 ## Review focus (failure modes no single task test covers)
@@ -345,12 +345,15 @@ runs after that decision and does not need a second supervisor.
 - [x] `scripts/make_video.sh`: ffmpeg concat of title card, `smoke_replay.gif`, `hero_spielberg.gif`
       (labelled historical), `gazebo_replay.gif` → `docs/assets/demo.mp4`.
 - [x] `ffprobe -v error -show_entries format=duration docs/assets/demo.mp4` ≤ 90 s.
+      To rerender without overwriting the checked-in reel, pass a fresh
+      output path: `bash scripts/make_video.sh runs/demo-candidate.mp4`.
+      Review and check the candidate before copying it to `docs/assets/demo.mp4`.
 
 ### E6: Consistency pass + RC checklist + phase review
 - [x] Grep README/docs/paper/slides for "guarantee|certif|hardware|validated" and fix any overclaim.
 - [x] STATUS.md Notes updated per card (met/missed/unverified); no state set to `done`.
-- [ ] `CHANGELOG.md` "Unreleased" lists changes. Full gates (A1) green. Phase E review. Commit.
-- [ ] Overwrite `HANDOFF.md` with the release candidate state and open owner items.
+- [x] `CHANGELOG.md` "Unreleased" lists changes. Full gates (A1) green. Phase E review. Commit.
+- [x] Overwrite `HANDOFF.md` with the release candidate state and open owner items.
 
 **Release-candidate checklist:** Build the PDFs from `paper/main.tex` and
 `slides/main.tex` using the committed SVG assets, rerender the demo reel if

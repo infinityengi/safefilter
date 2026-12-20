@@ -420,6 +420,11 @@ manifests, `trials/summary.{csv,md}`). Simulation only — not hardware validati
 All 17 failed attempts timed out before a goal was sent (12 MCAP-subscription, 3 Nav2-ready, 2 navigator-activate);
 the sweep retried such pairs up to three times and every attempt is retained and counted.
 
+D3 counts geometric overlap when sampled signed clearance from map-frame odometry is at or below zero.
+Missing or partial clearance in the pre-goal attempts is inconclusive, and contact pairs are counted separately.
+Delay samples measure the injector's receipt-to-publication time for released commands, not actuator
+response. The filtered-delay input is the filter output; the unfiltered-delay input is the smoothed proposal.
+
 **Gate (M11 card):** filtered 0 collisions — **met**; tick p99 < 12 ms — **met**; node ≥ 50 Hz — **missed** for
 `filtered` (mean 49.97 Hz), met for `filtered-delay`; unfiltered collisions/grazes — **not observed** (0 D3
 collisions; minimum clearance 0.032 m), so these scenarios do not demonstrate a filtered-vs-unfiltered collision

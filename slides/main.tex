@@ -4,7 +4,7 @@
 \setbeamertemplate{navigation symbols}{}
 \setbeamertemplate{footline}[frame number]
 \newcommand{\resultlink}[1]{%
-  \href{https://github.com/infinityengi/safefilter/blob/main/docs/results.md}{\scriptsize Source: results.md, #1}}
+  \href{https://github.com/infinityengi/safefilter/blob/e095934b7dcefb91a11f22a69f6a7286103ebadd/docs/results.md}{\scriptsize Source: docs/results.md at e095934, #1}}
 \title{SafeFilter}
 \subtitle{Predictive command filtering in simulation}
 \author{SafeFilter project}
@@ -115,11 +115,13 @@
  \begin{itemize}
   \item 30 scenarios across four modes: 120/120 pairs reached the goal,
         with 17 additional pre-goal timeout attempts retained.
-  \item Zero measured D3 collisions in either arm. No observed reduction.
+  \item Zero sampled D3 overlaps in either arm. Pre-goal timeouts were
+        inconclusive, not successes.
   \item Filtered p99 tick time: 3.19 ms (no delay), 3.59 ms (delay);
         no-delay filter averaged 49.97 Hz, below the 50 Hz target.
-  \item Delay was injected after the filter; measured delay exceeded
-        the 80 ms bound, reaching 83.6 ms.
+  \item The filtered-delay queue took filter outputs, not smoother
+        proposals. Recorded injector delay was outside 40--80 ms for
+        537/40{,}251 samples, with a maximum of 83.6 ms.
  \end{itemize}
  \resultlink{section 8 (local simulation)}
 \end{frame}
