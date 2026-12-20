@@ -94,7 +94,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked-owner`, `blocked-data`, `
 | E2 | CLAIX runbook for the owner | C5 | local | done | `slurm/RUNBOOK.md`; `uv run --no-sync --extra bench python -m slurm.sweep count`: M8 368 episodes = 23 tasks; paired M7 = 6 tasks/threshold; lap suite = 65 tasks per suite. `git diff --check` clean. Pendrive package at `E:\\safefilter-claix-2026-12-19` independently passed all 50 `SHA256SUMS` entries. Ruling: `HANDOFF/slurm/README.md` is absent; used `slurm/README.md`'s historical recovery section instead. Cost if wrong: could omit an owner-only transfer detail, so the runbook requires verified source paths and stops on missing provenance. |
 | E3 | 6-page technical report (`paper/`) | D8 | local/workstation | todo | |
 | E4 | 9 slides (`slides/`) | E3 | local | todo | |
-| E5 | ≤ 90 s video | D8 | local | todo | |
+| E5 | ≤ 90 s video | D8 | local | done | `bash scripts/make_video.sh`; `ffprobe`: 19.000 s, H.264, 960×540; decoded without errors and checked both evidence captions. |
 | E6 | Consistency pass + release-candidate checklist; phase E review | E1–E5 | local | todo | |
 | G1 | Ingest owner-returned CLAIX data; phase G review | O1 | local | blocked-owner | waits for O1 |
 
@@ -327,9 +327,9 @@ runs after that decision and does not need a second supervisor.
 - [ ] `slides/main.tex` (Beamer, 9 frames) following the report; same build; `pdfinfo` → 9 pages.
 
 ### E5: Video
-- [ ] `scripts/make_video.sh`: ffmpeg concat of title card, `smoke_replay.gif`, `hero_spielberg.gif`
+- [x] `scripts/make_video.sh`: ffmpeg concat of title card, `smoke_replay.gif`, `hero_spielberg.gif`
       (labelled historical), `gazebo_replay.gif` → `docs/assets/demo.mp4`.
-      `ffprobe -show_entries format=duration` ≤ 90 s.
+- [x] `ffprobe -v error -show_entries format=duration docs/assets/demo.mp4` ≤ 90 s.
 
 ### E6: Consistency pass + RC checklist + phase review
 - [ ] Grep README/docs/paper/slides for "guarantee|certif|hardware|validated" and fix any overclaim.
