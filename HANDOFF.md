@@ -1,31 +1,22 @@
 # SafeFilter handoff
-Updated: 2026-12-20 22:30 CET | HEAD: 0f36abe | Tree: handoff-only
+Updated: 2026-12-24 13:55 CET | HEAD: see git log | Tree: handoff-only
 Plan: `docs/roadmap/EXECUTION_PLAN.md` (ledger is the state)
 
 ## Last session
-- Done: checked owner-reported CLAIX results; no ledger row changed.
+- Done: wrote owner instructions for the CLAIX return bundle; no ledger row changed.
 - Blocked: G1 waits for O1 (no CLAIX archive is local yet).
 
 ## Next
-- First eligible row: none until CLAIX data is returned with checksums.
-- Owner-reported schedule (22:18 CET): Spielberg A6 (6766100_60..64) finishes
-  about 00:00–01:00 Dec 21. Hockenheim's other 12 variants (6785912) finish
-  about 02:00–12:00 Dec 21. B4_oracle_mpc (Spielberg 6785911_20..24, 60 h limit;
-  Hockenheim 6785912_20..24, 72 h limit) finishes about 15:00–23:00 Dec 22.
-  B4 takes about 2h07m per two-lap episode.
-- Optional early start: after Monday's 12 variants finish, merge those variants
-  only into a **separate** destination. Verified locally:
-  `load_sweep` keeps the requested 12-variant order with identical
-  seeds. Add `"experiment.variants=[B0_no_filter,B1_ecbf_qp,B2_nominal_psf,B3_tube_mpc,M_full_quad,M_full_mink,A1_no_ens,A2_no_lat,A3_no_est,A4_no_cert,A5_uncal,A6_sqp_full]"`
-  to the RUNBOOK §3 merge arguments. Completion, violations, infeasibility,
-  intervention cost and M_full vs A4_no_cert need no B4. Predeclared
-  lap-time loss vs B4 waits for the full merge.
-- Optional: transfer completed M8/M7/C4 outputs now under a separate partial
-  checksum list stored outside `$RUN_ROOT`. Use a separate local archive, then
-  root-cause C4 replays: mode, margins, solver status and backup action in the
-  last ~2 s before each violation, starting with M8 seed 0166, which fails in
-  all 7 variants.
-- After all jobs finish: RUNBOOK §4 full archive → `sha256sum -c` → G1.
+- Owner reports (unverified) that all merges, including C3 on both tracks, are
+  finished. Essentials ~9.5 GB; full archive ~33 GB, retained on CLAIX.
+- Expected bundle: `claix-essentials-2026-12-19.tar*` plus outer `.sha256`.
+  Verify the outer checksum, extract into new `runs/_archive/claix-2026-12-19/`,
+  then run `sha256sum -c SHA256SUMS.essentials` there. The full `SHA256SUMS`
+  also lists files left on CLAIX, so checking it reports those as missing.
+- The bundle should also hold the 17 historical C4 baselines (`c4_baselines/`);
+  without them, call C4 a diagnostic, not a reproduction.
+- Then start G1. Keep the omitted `results/`, `original/` and `logs/` listed as
+  not locally verified until the full archive arrives.
 
 ## Gates at HEAD
 - Full gates unchanged since E6 (ledger). Focused Docker regression
