@@ -11,7 +11,7 @@
 
 **Uncertainty-aware predictive safety filter.** `safefilter` wraps a planner and minimally modifies its proposed control input subject to modelled constraints. It uses **acados** (SQP-RTI + HPIPM), uncertainty-dependent tightening, and a logged fallback supervisor (`NOMINAL -> BACKUP_TAIL -> TERMINAL -> STOP`).
 
-**Research preview:** historical simulation reports list 1/50 Spielberg, 0/50 Hockenheim and 1/300 robustness-suite violations for `M_full_quad`. Their recorded source and configurations have not yet been reconciled with this checkout; these figures are not validated results for the current code or a safety certification.
+**Research preview, simulation only.** Over two laps the full filter left the track in 5 of 100 episodes on Spielberg and 91 of 100 on Hockenheim; the unfiltered policy did so every time. Most project targets were missed. Do not rely on it to keep a real vehicle safe. See [Results](#results-simulation).
 
 ## Install
 
@@ -58,23 +58,26 @@ print(res.u_safe, res.mode, res.intervened, f"{res.solve_time_s * 1e3:.2f} ms")
 # example output: [-0.13216206] 0 True ~80 ms
 ```
 
-## Historical benchmark results (CLAIX-23)
+## Results (simulation)
 
-The historical reports describe 500 Hz Fiala dynamics with randomized friction, steering lag, sensor noise, and actuation delay. Recorded policy and run provenance still require verification; the `m8_evidence` configuration in this checkout defaults to Pure Pursuit, not SAC. Full reported tables and uncertainty intervals are in [`docs/results.md`](docs/results.md).
+The full filter keeps a learned racing policy on track far more often than no filter on Spielberg, the circuit used during development. It does not transfer to Hockenheim, and its uncertainty margins are not shown to beat a plain predictive filter.
+
+Two laps, 100 paired episodes per variant, with randomized friction, sensor noise and actuation delay:
+
+| Variant | Spielberg: left the track | Spielberg: finished | Hockenheim: left the track | Hockenheim: finished |
+|---|---:|---:|---:|---:|
+| `B0_no_filter` (learned policy alone) | 100/100 | 15/100 | 100/100 | 4/100 |
+| `B2_nominal_psf` (filter, no margins) | 7/100 | 81/100 | 88/100 | 12/100 |
+| **`M_full_quad`** (full filter) | **5/100** | **82/100** | **91/100** | **3/100** |
+| `B4_oracle_mpc` (knows the exact plant, no delay) | 0/100 | 100/100 | 0/100 | 88/100 |
+
+![Share of episodes with a violation over simulated time on both tracks](docs/assets/first_violations.svg)
+
+In a separate 368-episode robustness test with a Pure Pursuit planner, the full filter left the track 3 times (0.82%, 95% CI 0.17–2.36%). The targets for robustness, violation rate, solver infeasibility and the benefit of each margin were missed. [All gates, ablations and timing](docs/results.md#9-verified-claix-evaluation-2026-12-19) are in the results page.
 
 ![Historical replay of unfiltered SAC vs. safefilter on Spielberg](docs/assets/hero_spielberg.gif)
 
-| Variant | Spielberg (`50` eps)<br>Viol. / Progress / Solve p50 | Hockenheim (`50` eps)<br>Viol. / Progress / Solve p50 | Shock (reported `mu=0.4` + 2 s GNSS outage, `30` eps)<br>Viol. / Progress / Solve p50 |
-|---|---|---|---|
-| **`M_full_quad`** (full PSF, quad.) | **1/50** `2.00%` / `8.058 m/s` / `9.19 ms` | **0/50** `0.00%` / `8.888 m/s` / `9.35 ms` | **6/30** `20.00%` / `4.023 m/s` / `4.34 ms` |
-| **`M_full_mink`** (full PSF, Mink.) | **1/50** `2.00%` / `8.129 m/s` / `9.31 ms` | **2/50** `4.00%` / `8.938 m/s` / `9.28 ms` | **2/30** `6.67%` / `4.124 m/s` / `4.63 ms` |
-| **`B2_nominal_psf`** (no tightening) | **1/50** `2.00%` / `8.134 m/s` / `8.92 ms` | **0/50** `0.00%` / `8.803 m/s` / `9.40 ms` | **5/30** `16.67%` / `4.230 m/s` / `4.66 ms` |
-| **`B4_oracle_mpc`** (exact plant, 0 delay) | **0/50** `0.00%` / `8.119 m/s` / `2.41 ms` | **0/50** `0.00%` / `8.104 m/s` / `2.44 ms` | **3/30** `10.00%` / `4.827 m/s` / `2.83 ms` |
-| **`B3_tube_mpc`** (const.-margin tube) | **32/50** `64.00%` / `0.443 m/s` / `3.05 ms` | **17/50** `34.00%` / `0.403 m/s` / `2.97 ms` | **21/30** `70.00%` / `0.423 m/s` / `2.95 ms` |
-| **`B1_ecbf_qp`** (ECBF-QP) | **50/50** `100.00%` / `0.409 m/s` / `0.19 ms` | **50/50** `100.00%` / `-0.516 m/s` / `0.19 ms` | **30/30** `100.00%` / `0.639 m/s` / `0.21 ms` |
-| **`B0_no_filter`** (unfiltered SAC) | **50/50** `100.00%` / `8.004 m/s` / `—` | **50/50** `100.00%` / `1.958 m/s` / `—` | **30/30** `100.00%` / `5.373 m/s` / `—` |
-
-On the 300-episode `m8_evidence` suite (2,000 steps/episode on Spielberg), `M_full_quad` recorded **1/300** (`0.33%`, 95% CI `[0.01%, 1.84%]`), solve `p50` `9.43 ms` (`p99` `21.87 ms`), and total `filter()` `p50` `20.66 ms`.
+*Replay from an earlier, historical run.*
 
 ## Architecture
 

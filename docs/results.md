@@ -1,18 +1,21 @@
 # Benchmark results (CLAIX-23 evaluation)
 
-These are historical reported results. The recorded source snapshot, lockfile,
-policy and run overrides have not been verified against the original CLAIX
-artifacts. These numbers do not describe the current checkout. The reported tables
-and counts were generated from Parquet traces, manifests, and Slurm accounting records.
+**Start with [§9](#9-verified-claix-evaluation-2026-12-19): it holds the verified racing results for this
+repository.** In short, the full filter left the track in 5 of 100 two-lap episodes on Spielberg and in
+91 of 100 on Hockenheim. The unfiltered policy did so in every episode. Most project targets were missed.
+
+Sections 1–7 are historical reported results, kept unchanged for the record. They come from an older source
+revision that is not in this repository. Seventeen of those episodes were recovered and checked (§9.5); the rest
+have not been verified. Section 8 covers the local Gazebo trials.
 
 !!! info "Scope of claims (§1.2)"
-    All quantitative claims apply **strictly in simulation under stated model, sensor, and actuator-delay assumptions** (not formal safety certification). Following the M12 evidence-gate separation, `m8_evidence` evaluates `N = 300` episodes per variant for headline low-violation confidence bounds (`1/300 = 0.33%`, 95% Clopper-Pearson upper bound `1.84%`), while `spielberg` (`50`), `hockenheim` (`50`), `covariance_misscaling` (`50`), and `shock` (`30`) compare all 13 variants paired across shared seeds.
+    All quantitative claims on this page apply **strictly in simulation under stated model, sensor, and actuator-delay assumptions** (not formal safety certification). The counts that follow describe the historical suites in sections 1–7 only; §9 has the verified ones. Following the M12 evidence-gate separation, `m8_evidence` evaluated `N = 300` episodes per variant for headline low-violation confidence bounds (`1/300 = 0.33%`, 95% Clopper-Pearson upper bound `1.84%`), while `spielberg` (`50`), `hockenheim` (`50`), `covariance_misscaling` (`50`), and `shock` (`30`) compared their variants on shared seeds.
 
 ## 1. Compute environment & artifact provenance
 
 | Component | Recorded value |
 |---|---|
-| Git commit (`main`) | `e7905753e55075ba175d586defd13e108c472c19` (`e790575`) |
+| Git commit (`main`) | `e7905753e55075ba175d586defd13e108c472c19` (`e790575`); the recovered `m8_evidence` episodes record `71e2110f` |
 | `uv.lock` SHA-256 | `21c9e09a177b7160e26b048349e9888e22e74e37f894f3a1d8ab6b124d91f3d1` |
 | Container (`safefilter.sif`) | 717.1 MiB, SHA-256 `3a2c0e8ff0bf678e9099218bfcc6c69a5e3282ca6610fd304fab62c17d27d87c` |
 | Container runtime | `apptainer version 1.6.1-1.el9` (`--cleanenv --no-home`) |
@@ -28,9 +31,9 @@ and counts were generated from Parquet traces, manifests, and Slurm accounting r
 The reported `e790575` commit is absent locally and the local lockfile digest
 `1ac3926566f4356dce69c2fd1aeec6e463a3816d070f91bab9425cb83973763f`
 does not match the recorded digest. Current defaults are not evidence of historical
-overrides. The original episode manifests and hash-matched policy and ensemble
-artifacts were not found locally; replay and reanalysis are blocked pending
-transfer of those artifacts.
+overrides. The policy and ensemble digests match the files used in §9. Manifests
+and traces were recovered for 17 historical episodes only, so the full tables
+below cannot be recomputed here.
 
 ## 2. Upstream frozen artifacts (M5 SAC & M6 residual ensemble)
 
@@ -118,6 +121,10 @@ Mean progress is not a measured lap finishing time or a paired lap-time loss.
 | `M_full_quad` | 50 | 1 | 1 | 1.0000 / 1.0000 |
 
 ### 3.3 `final/hockenheim` — held-out circuit transfer (`50` episodes × `13` variants = `650` episodes, 15,000 steps)
+
+!!! warning "These runs stopped before the hard part of the track"
+    15,000 steps cover about 60% of one Hockenheim lap. Over two laps the same filter violates in 91 of 100
+    episodes; see [§9.2](#92-two-lap-suites-100-paired-episodes-per-variant).
 
 | Variant | Viol. eps | Rate (95% CI) | Viol. dur (s) | Max |n| (m) | Progress mean / med (m/s) | Interv. rate | Modes N / F / T / S (%) | Solver nz (%) | Solve p50 / p95 / p99 / max (ms) | >10 / >20 ms (%) | Total p50 / p99 (ms) |
 |---|---:|---|---:|---:|---|---:|---|---:|---|---:|---|
@@ -430,3 +437,117 @@ response. The filtered-delay input is the filter output; the unfiltered-delay in
 collisions; minimum clearance 0.032 m), so these scenarios do not demonstrate a filtered-vs-unfiltered collision
 contrast. Delay samples slightly exceed the 80 ms bound (max 83.6 ms). Replay: `docs/assets/gazebo_replay.gif`
 (scenario 0, filtered).
+
+## 9. Verified CLAIX evaluation (2026-12-19)
+
+These runs replace the historical tables as evidence for the filter in this repository. All 14,373 files in
+the returned bundle matched their checksums. Every episode manifest records a clean source tree at `941bd5e`
+(M8, Spielberg) or `8c661bf` (M7, Hockenheim) and the `uv.lock` of this checkout (`1ac39265…`). Runs that use the
+learned policy or the ensemble record the digests in §1; M8 uses Pure Pursuit and has no policy file. Simulation only — not hardware validation.
+
+Rebuild every number and the figure below from the bundle:
+
+```bash
+uv run --no-sync python benchmarks/claix_evidence.py runs/_archive/claix-2026-12-19 --out runs/g1
+```
+
+### 9.1 Gate outcomes
+
+| Gate | Target | Measured | Outcome |
+|---|---|---|---|
+| M8 robustness | 0 violations in ≥ 299 episodes | 3/368 (0.82%, 95% CI [0.17%, 2.36%]) | **Missed** |
+| M7 paired shock | L2L3 violates less than B2, p < 0.05 | held-out 0/30 vs 3/30, p = 0.25 | **Missed** |
+| M12 unfiltered policy | B0 violates in > 80% of episodes | 100/100 on both tracks | **Met** |
+| M12 full filter | `M_full_quad` violates in < 2% | 5/100 Spielberg, 91/100 Hockenheim | **Missed** |
+| M12 hard infeasibility | < 0.5% of steps | 17.70% Spielberg, 61.94% Hockenheim | **Missed** |
+| M12 lap-time loss vs B4 | < 6% | −12.4% on 82 Spielberg pairs; only 2 pairs on Hockenheim | **Not established** |
+| M12 ablations | each tightening term helps significantly | no term differs significantly from B2 | **Missed** |
+
+Negative lap-time loss means faster than B4. It counts only seeds where both variants finished two laps, so it
+leaves out the episodes that failed and is not evidence of better racing.
+
+### 9.2 Two-lap suites (100 paired episodes per variant)
+
+![Share of episodes with a violation over simulated time](assets/first_violations.svg)
+
+**Spielberg** (up to 56,300 steps)
+
+| Variant | Violating (95% CI) | Laps completed | Hard infeasible steps | Progress (m/s) | Median lap time vs B4 (pairs) | Full call p50 / p99 (ms) |
+|---|---|---:|---:|---:|---:|---:|
+| `M_full_quad` | 5/100 [1.64%, 11.28%] | 82/100 | 17.70% | 7.78 | -12.4% (82) | 20.33 / 33.11 |
+| `M_full_mink` | 6/100 [2.23%, 12.60%] | 80/100 | 19.50% | 7.64 | -12.5% (80) | 20.53 / 33.63 |
+| `B2_nominal_psf` | 7/100 [2.86%, 13.89%] | 81/100 | 19.81% | 7.61 | -12.5% (81) | 9.22 / 22.27 |
+| `A1_no_ens` | 6/100 [2.23%, 12.60%] | 82/100 | 18.06% | 7.75 | -12.2% (82) | 17.56 / 30.29 |
+| `A2_no_lat` | 3/100 [0.62%, 8.52%] | 81/100 | 17.87% | 7.76 | -12.3% (81) | 20.03 / 32.63 |
+| `A3_no_est` | 8/100 [3.52%, 15.16%] | 80/100 | 18.65% | 7.71 | -12.3% (80) | 20.28 / 33.13 |
+| `A4_no_cert` | 4/100 [1.10%, 9.93%] | 82/100 | 17.70% | 7.78 | -12.4% (82) | 20.59 / 33.56 |
+| `A5_uncal` | 46/100 [35.98%, 56.26%] | 0/100 | 91.75% | 0.65 | – | 15.49 / 29.12 |
+| `A6_sqp_full` | 41/100 [31.26%, 51.29%] | 85/100 | 16.80% | 7.94 | -12.4% (85) | 38.71 / 106.57 |
+| `B0_no_filter` | 100/100 [96.38%, 100.00%] | 15/100 | – | 4.22 | -38.8% (15) | – |
+| `B1_ecbf_qp` | 100/100 [96.38%, 100.00%] | 0/100 | 0.00% | 0.03 | – | 0.21 / 0.31 |
+| `B3_tube_mpc` | 77/100 [67.51%, 84.83%] | 0/100 | 85.16% | 0.12 | – | 3.03 / 9.97 |
+| `B4_oracle_mpc` | 0/100 [0.00%, 3.62%] | 100/100 | 0.00% | 8.09 | – | 2.59 / 881.40 |
+
+**Hockenheim** (up to 59,700 steps)
+
+| Variant | Violating (95% CI) | Laps completed | Hard infeasible steps | Progress (m/s) | Median lap time vs B4 (pairs) | Full call p50 / p99 (ms) |
+|---|---|---:|---:|---:|---:|---:|
+| `M_full_quad` | 91/100 [83.60%, 95.80%] | 3/100 | 61.94% | 3.48 | -6.8% (2) | 15.38 / 32.54 |
+| `M_full_mink` | 92/100 [84.84%, 96.48%] | 3/100 | 62.91% | 3.40 | -8.1% (2) | 15.44 / 32.85 |
+| `B2_nominal_psf` | 88/100 [79.98%, 93.64%] | 12/100 | 59.22% | 3.77 | -8.3% (6) | 4.39 / 21.14 |
+| `A1_no_ens` | 92/100 [84.84%, 96.48%] | 3/100 | 62.08% | 3.47 | -8.0% (3) | 12.65 / 29.66 |
+| `A2_no_lat` | 92/100 [84.84%, 96.48%] | 3/100 | 60.26% | 3.64 | -2.2% (1) | 15.04 / 32.06 |
+| `A3_no_est` | 86/100 [77.63%, 92.13%] | 6/100 | 59.78% | 3.69 | -10.5% (4) | 15.60 / 32.82 |
+| `A4_no_cert` | 92/100 [84.84%, 96.48%] | 17/100 | 53.20% | 4.32 | -10.5% (8) | 16.20 / 32.69 |
+| `A5_uncal` | 10/100 [4.90%, 17.62%] | 0/100 | 94.43% | 0.43 | – | 15.32 / 24.20 |
+| `A6_sqp_full` | 92/100 [84.84%, 96.48%] | 2/100 | 65.15% | 3.30 | -11.6% (2) | 15.65 / 97.46 |
+| `B0_no_filter` | 100/100 [96.38%, 100.00%] | 4/100 | – | 1.06 | -45.1% (2) | – |
+| `B1_ecbf_qp` | 100/100 [96.38%, 100.00%] | 0/100 | 0.00% | -0.12 | – | 0.22 / 0.30 |
+| `B3_tube_mpc` | 50/100 [39.83%, 60.17%] | 0/100 | 94.12% | 0.11 | – | 3.00 / 9.26 |
+| `B4_oracle_mpc` | 0/100 [0.00%, 3.62%] | 88/100 | 0.00% | 8.01 | – | 2.63 / 896.45 |
+
+**The filter does not transfer to Hockenheim.** The historical 0/50 result (§3.3) stopped after 15,000 steps
+(300 s), about 2.7 km into a 4.6 km lap. In the new runs only 4 of the 91 `M_full_quad` failures begin before that
+point; 65 begin between 3,600 m and 3,800 m along the lap, a section the earlier runs never reached. B2 fails in
+the same place. B4, which knows the exact plant and has no delay, had no violation, so the section can be driven
+in this simulator. Why the filter fails there has not been established.
+
+**Filtering helps on Spielberg; the extra margins are not shown to.** `M_full_quad` violated in 5 episodes against
+100 for B0 (p = 5e-29) and 7 for B2 (2 seeds fail only with `M_full_quad`, 4 only with B2; p = 0.69). On Hockenheim
+the counts are 91 and 88 (p = 0.58). These are unadjusted exact McNemar tests on violations alone.
+
+A5 (uncalibrated) and B3 violate less than B2 on Hockenheim, but complete no laps and average under 0.5 m/s. A6
+(converged SQP) was worse than B2 on Spielberg (41 vs 7) and its full-call p99 exceeds 95 ms on both tracks.
+
+### 9.3 M8 robustness suite (Spielberg, Pure Pursuit, 2,000 steps)
+
+`M_full_quad` violated in 3 of 368 episodes, all between 221 m and 316 m along the lap. Hard infeasibility was
+0.04% of steps and progress 9.18 m/s. Full-call p50/p99 was 20.32/32.95 ms on CLAIX; the workstation target
+(median < 6 ms) remains unmeasured.
+
+### 9.4 M7 paired shock comparison (30 pairs per row)
+
+| Seeds | ξ | B2 violating | L2L3 violating | Only L2L3 / only B2 | McNemar p | Progress B2 / L2L3 (m/s) | L2L3 steps in STOP |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| development | 0.35 | 1/30 | 3/30 | 3 / 1 | 0.625 | 4.23 / 4.49 | 33.8% |
+| development | 0.5 | 1/30 | 1/30 | 1 / 1 | 1 | 4.23 / 4.13 | 54.1% |
+| development | 0.7 | 1/30 | 7/30 | 6 / 0 | 0.0312 | 4.23 / 1.58 | 84.7% |
+| development | 0.9 | 1/30 | 0/30 | 0 / 1 | 1 | 4.23 / 0.05 | 99.6% |
+| **held-out** | 0.9 | 3/30 | 0/30 | 0 / 3 | 0.25 | 4.33 / 0.05 | 99.6% |
+
+The threshold ξ = 0.9 was chosen on development seeds and then run once on held-out seeds. Its zero violations come
+from standing still: the car was in STOP for 99.6% of steps and averaged 0.05 m/s. At ξ = 0.7, L2L3 was worse than
+B2 before correcting for four thresholds. An earlier development batch is excluded because its threshold override
+had no effect.
+
+### 9.5 Replays of the historical failures
+
+Fourteen historical failures and three clean controls were rerun with the historical container. All 14 failures
+recurred and all three controls stayed clean. For 14 of the 17, the main trace is byte-identical to the original.
+The other three (`spielberg-0022`, `shock-0018` and a control) all enter STOP on low certainty; their outcomes agree
+but, for the two failures, the first violation moved (step 4,614 → 2,586 and 2,569 → 2,565). Later changes to STOP
+behaviour could explain this; that has not been tested.
+
+In 12 of the 14 failures the filter was in a fallback mode when the car first left the track: replaying its stored
+plan (8), terminal feedback (2) or STOP (2). In the other two (`shock-0005`, `shock-0028`) it had returned to normal
+operation at most 7 steps (0.14 s) earlier. The fallback is a mitigation, not a guarantee.

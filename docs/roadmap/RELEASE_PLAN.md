@@ -23,6 +23,8 @@ A new user can run a demo from a clean clone, tell exactly what happens on a bad
 
 GitHub returned no milestone objects or open issues. `docs/roadmap/STATUS.md:7-25` is authoritative: six `agent-done`, seven `awaiting-compute`, none `done`. These are workflow labels, not a score. Only the owner signs off. Record each gate as **met / missed / unverified** in Notes without replacing the workflow states.
 
+*Rows M7, M8 and M12 predate the verified runs in [results §9](../results.md#9-verified-claix-evaluation-2026-12-19); STATUS has the current outcomes.*
+
 | Cards | Evidence and next decision |
 |---|---|
 | M0–M4 | M0's note predates successful [host CI](https://github.com/infinityengi/safefilter/actions/runs/50380925049) and [Docker](https://github.com/infinityengi/safefilter/actions/runs/50380925026) at HEAD. Attach the receipts. M1–4 explicitly end at `agent-done`; preserve their fixtures, including the 0/200 filtered pendulum result. |
@@ -35,8 +37,8 @@ GitHub returned no milestone objects or open issues. `docs/roadmap/STATUS.md:7-2
 | M11 | Four ROS tests and watchdog latencies recorded; 30 scenarios × 4 modes outstanding. Watchdog latency **after timeout** differs from time since last receipt (`M11-ros2-node.md:23-34`). |
 | M12 | Core 13 × (50+50+30) + 3 × 50 covariance + 7 × 300 robustness = 3,940 evaluations, not independent seeds. Spielberg 1/50 equals 2%, not strictly <2%; Hockenheim 0/50 still has a 7.11% two-sided upper limit. Lap loss, hard infeasibility and individual tightening benefits remain unestablished. Demo 2, paper, slides, video and release evidence outstanding. |
 
-- [ ] Reconcile `docs/results.md:8-23` with `RunManifest.capture` (`src/safefilter/logging.py:85-110`), `slurm/README.md` and D41–43. The reported `e790575…` did not resolve locally or on public GitHub (422); recorded lock hash `21c9e09a…` matches the separate local `p4/uv.lock`, not public HEAD `1ac39265…`. Recover an immutable source snapshot or identify the runs as historical. Never relabel historical data as HEAD.
-- [ ] For each suite verify resolved policy, hashes, overrides, block size, seed map, track, delay, friction, and pre/post-D43 revision. `m8_evidence` resolves to Pure Pursuit, `final` to SAC. `configs/experiment/final.yaml:29-34`, `benchmarks/run_mc.py:301-329` and `src/safefilter/sim/racing_env.py:65-75` yield wet friction `dry × 0.526315789…` (roughly 0.342–0.605), not constant 0.4. These are current defaults, **not proof** of archived overrides. Check manifests before changing claims. Record unknowns; keep historical tables intact.
+- [x] *(2026-12-24: identified as historical; 17 episodes recovered, of which `final` records `e7905753` and `m8_evidence` `71e2110f`. Neither commit is in this repository. New runs in `docs/results.md` §9 match the public lockfile.)* Reconcile `docs/results.md:8-23` with `RunManifest.capture` (`src/safefilter/logging.py:85-110`), `slurm/README.md` and D41–43. The reported `e790575…` did not resolve locally or on public GitHub (422); recorded lock hash `21c9e09a…` matches the separate local `p4/uv.lock`, not public HEAD `1ac39265…`. Recover an immutable source snapshot or identify the runs as historical. Never relabel historical data as HEAD.
+- [x] *(2026-12-24: done for the new suites in §9; unknown for the historical suites beyond the 17 recovered episodes.)* For each suite verify resolved policy, hashes, overrides, block size, seed map, track, delay, friction, and pre/post-D43 revision. `m8_evidence` resolves to Pure Pursuit, `final` to SAC. `configs/experiment/final.yaml:29-34`, `benchmarks/run_mc.py:301-329` and `src/safefilter/sim/racing_env.py:65-75` yield wet friction `dry × 0.526315789…` (roughly 0.342–0.605), not constant 0.4. These are current defaults, **not proof** of archived overrides. Check manifests before changing claims. Record unknowns; keep historical tables intact.
 
 ## Phase 1 — Fix missing-seed accounting and the first-run experience
 

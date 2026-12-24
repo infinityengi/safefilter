@@ -4,8 +4,9 @@ Uncertainty-aware **predictive safety filter** for learned and scripted planners
 (SQP-RTI + HPIPM) with constraint tightening from a calibrated ensemble, measured latency
 and state-estimator covariance.
 
-> **Status: v0.1.0 research preview.** Historical benchmark provenance and release
-> gates are still being verified. See the [results](results.md) and [roadmap](roadmap/STATUS.md).
+> **Status: v0.1.0 research preview, simulation only.** The full filter left the track in 5 of 100
+> two-lap episodes on Spielberg and 91 of 100 on Hockenheim; most project targets were missed. See the
+> [verified results](results.md#9-verified-claix-evaluation-2026-12-19) and [roadmap](roadmap/STATUS.md).
 
 - New here? [Getting started](GETTING_STARTED.md)
 - Evaluation: [Benchmark results](results.md)
@@ -21,6 +22,13 @@ and state-estimator covariance.
 This short paired run demonstrates the simulation pipeline, not relative safety.
 [Run it yourself](GETTING_STARTED.md#6-create-a-smoke-test-replay).
 
+## Racing results (Demo 1)
+
+![Share of episodes with a violation over simulated time on both tracks](assets/first_violations.svg)
+
+The filter helps on Spielberg but fails on most Hockenheim episodes, in a section that earlier,
+shorter runs never reached. [Full results](results.md#9-verified-claix-evaluation-2026-12-19).
+
 ## Local Gazebo sweep (Demo 2)
 
 ![Filtered Gazebo replay showing odometry and the local costmap](assets/gazebo_replay.gif)
@@ -31,8 +39,8 @@ target. See the [local Gazebo results](results.md#8-m11-ros-2-gazebo-trials-simu
 
 ## Historical benchmark highlights (Demo 1)
 
-These visualizations are from reported historical simulations; their provenance has
-not yet been reconciled with this checkout.
+These pictures come from older simulations that have not been fully verified. Use the
+results above for conclusions.
 
 ![Spielberg replay: unfiltered SAC vs. safefilter](assets/hero_spielberg.gif)
 

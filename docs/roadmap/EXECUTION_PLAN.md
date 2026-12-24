@@ -326,7 +326,7 @@ runs after that decision and does not need a second supervisor.
       `texlive-fonts-recommended`, `texlive-pictures`, and `poppler-utils`.
       ```bash
       mkdir -p runs/release-figures/{paper,slides}
-      for figure in architecture fig1_track fig5_timing ensemble_reliability violations_vs_interventions_spielberg; do
+      for figure in architecture fig1_track fig5_timing ensemble_reliability first_violations; do
           rsvg-convert -f pdf "docs/assets/$figure.svg" -o "runs/release-figures/$figure.pdf" || exit
       done
       for doc in paper slides; do

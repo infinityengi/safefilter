@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Added episode replay, lap-target measurement, and hard-infeasibility counts that distinguish solver statuses 4 and 9 from other failures.
 - Added a repeatable Gazebo sweep with manifest-based retries limited to pre-goal timeouts, signed clearance measurements, and timing and delay summaries.
 - Added the simulation report, slides, demo reel, and owner CLAIX runbook. Historical racing numbers remain separate from results reproduced locally.
+- Added verified CLAIX results (M7, M8, two-lap Spielberg and Hockenheim, failure replays) and `benchmarks/claix_evidence.py`, which rebuilds them from the bundle. The full filter violated in 5/100 Spielberg and 91/100 Hockenheim episodes, and the M7, M8 and most M12 targets were missed.
 
 ### Fixed
 
