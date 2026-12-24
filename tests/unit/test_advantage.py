@@ -7,6 +7,7 @@ from safefilter.backup.diffdrive_brake import DiffDriveBrake
 from safefilter.models import DiffDrive, DiffDriveParams
 
 pytestmark = pytest.mark.bench
+pytest.importorskip("pandas")
 
 with pytest.MonkeyPatch.context() as monkeypatch:
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
