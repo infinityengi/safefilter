@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from safefilter.backup import CentrelineBrake
 from safefilter.config import FilterConfig
@@ -59,14 +60,34 @@ def test_brake_actively_stops_reverse_drift():
     np.testing.assert_array_equal(brake(np.array([0.0, 0.5, 0.1, 0.0, 0.0, 0.0])), np.zeros(2))
 
 
-def test_brake_settles_to_standstill_under_60ms_delay_without_reverse_creep():
+def test_emergency_brakes_without_centreline_steering():
+    brake = CentrelineBrake(lambda _: 0.08, brake_force_n=2500.0, steer_limit_rad=0.45)
+    for speed, expected_force in [(4.0, -2500.0), (-0.15, 750.0), (0.0, 0.0)]:
+        x = np.array([0.0, 1.0, 0.1, speed, 0.0, 0.0])
+        np.testing.assert_allclose(brake.emergency_stop(x), [expected_force, 0.0])
+
+
+def test_straight_emergency_braking_never_reverses():
+    brake = CentrelineBrake(lambda _: 0.0, brake_force_n=2500.0, steer_limit_rad=0.45)
+    model = FrenetBicycle()
+    x = np.array([0.0, 1.0, 0.0, 4.0, 0.0, 0.0])
+    for _ in range(400):
+        action = brake.emergency_stop(x)
+        assert action[0] <= 0.0
+        assert action[1] == 0.0
+        x = model.step(x, action, 0.005)
+        assert x[3] >= 0.0
+
+
+@pytest.mark.parametrize("emergency", [False, True])
+def test_brake_settles_to_standstill_under_60ms_delay_without_reverse_creep(emergency):
     plant = RacingPlant(PlantParams(mass_kg=1062.5, friction=0.65))
     brake = CentrelineBrake(lambda _: 0.0, brake_force_n=2500.0, steer_limit_rad=0.45)
     delay = DelayFIFO(np.zeros(2), delay_ticks=30)
     state = np.array([0.0, 0.0, 0.2, 5.0, 0.0, 0.0, 0.0])
     min_vx = float(state[3])
     for _ in range(500):
-        command = brake(state[:6])
+        command = brake.emergency_stop(state[:6]) if emergency else brake(state[:6])
         for _ in range(10):
             state = plant.step(state, delay.push(command))
             min_vx = min(min_vx, float(state[3]))

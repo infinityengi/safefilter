@@ -1,0 +1,275 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{amsmath,booktabs,graphicx}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{../runs/release-figures/}}
+
+\title{SafeFilter: Predictive Command Filtering in Racing and ROS~2 Simulation}
+\author{\IEEEauthorblockN{SafeFilter project}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+SafeFilter is a supervisory layer that can replace commands from an existing
+policy or planner without retraining it. We separate two questions: does
+filtering improve on bypass, and do uncertainty-aware margins improve on a
+nominal predictive filter? Over two simulated laps, the full filter left the
+track in 5 of 100 episodes on Spielberg, against 100 without a filter and 7
+with the nominal filter. On Hockenheim, a circuit not used for development, it
+left the track in 91 of 100. The margins showed no significant benefit over the
+nominal filter on either track, and most project targets were missed. In local
+Gazebo trials, neither filtered nor unfiltered modes showed a measured
+collision. These simulation results do not support real-world claims.
+\end{abstract}
+
+\section{Deployment gap and related work}
+A learned racing policy can optimize progress without respecting a track
+boundary; a navigation stack can issue a feasible kinematic command that a
+lagged plant cannot track. Rather than replace either policy, we put a
+predictive safety filter (PSF) between the proposer and the actuator. This
+follows the minimally modifying PSF formulation of Wabersich and
+Zeilinger~\cite{psf}. Tube MPC~\cite{tube} instead designs a robust tracking
+envelope, and barrier-function QPs~\cite{cbf} impose local invariance
+conditions. Delay-aware racing MPC~\cite{delay} motivates separating the
+predicted delay from its residual uncertainty.
+
+\section{Formulation}
+Let $\hat x$ be the estimated state, $u^p$ the proposed command, and $f_i$ the
+discrete prediction map for stage $i$. An idealized, hard-constrained form of
+the filter is
+\begin{align}
+ \min_{x_{0:N},u_{0:N-1}}\quad&
+       \|u_0-u^p\|_R^2 + \ell_{\mathrm{reg}}(x,u) \\
+ \text{s.t.}\quad&x_0=\hat x,\quad x_{i+1}=f_i(x_i,u_i),\\
+ &u_i\in\mathcal U_i,\qquad h_j(x_i,u_i)+m_{ij}\le 0,\\
+ &x_N\in\mathcal X_f .
+\end{align}
+Here $h_j\le0$ describes an untightened constraint, $m_{ij}\ge0$ is a
+margin, and $\ell_{\mathrm{reg}}$ denotes model-specific regularization.
+Racing uses track-relative constraints; differential drive constrains
+distance to obstacle discs. The implementation uses numerical tolerances
+and checks slack and solver diagnostics before accepting an input. An
+accepted solution supplies $u_0$; subsequent inputs are retained as a fallback.
+
+\subsection{Nominal recursive feasibility}
+For exact dynamics, hard constraints, a feasible initial plan and a
+compatible fixed prediction grid (e.g., uniform sampling), applying
+$u_0^\star$ gives $x^+=x_1^\star$. Shift the remaining sequence and append
+$\kappa_f(x_N^\star)$. The inherited stages satisfy the constraints and
+controlled invariance of $\mathcal X_f$ puts the appended successor back in
+$\mathcal X_f$. This gives a feasible candidate at the next sample. The
+argument does not establish feasibility for a changing nonuniform grid,
+changing obstacle information, model or estimator error, soft constraints,
+timeouts, or fallback commands. It makes no statement about inter-sample
+separation.
+
+\subsection{Uncertainty and delay}
+An ensemble learns velocity residuals relative to the nominal model.
+Calibrated within-member variance provides a process-noise contribution;
+member disagreement enters a certainty gate rather than a second copy of
+the same margin. For each enabled covariance source, a linearized
+closed-loop map $A_{\rm cl}=A+BK$ propagates
+$P^+=A_{\rm cl} P A_{\rm cl}^{\mathsf T}+Q$. Linearizing $h_j$ with gradient
+$a_j$ gives scalar variance $a_j^{\mathsf T}P a_j$, hence a Gaussian-style
+half-space allowance $m_j=z_p\sqrt{a_j^{\mathsf T}P a_j}$ for quantile
+$z_p$. The filter combines nonnegative allowances by quadrature or by
+summing them. A local delay estimate $\hat\tau$ motivates propagating the
+state with the commands expected to be in flight; the latency margin accounts
+for residual delay and jitter, not the already propagated interval.
+These are engineering approximations, not a joint risk bound.
+
+\subsection{Single-track prediction}
+With front and rear lever arms $l_f,l_r$, yaw rate $r$, steering $\delta$,
+and regularized longitudinal speed $v_\epsilon$, the front and rear slip
+angles are
+\begin{align}
+ \alpha_f &= \delta-\arctan((v_y+l_f r)/v_\epsilon),\\
+ \alpha_r &= \arctan((l_r r-v_y)/v_\epsilon).
+\end{align}
+The Pacejka-style lateral law $F_y=D\sin(C\arctan(B\alpha))$ has
+small-slip slope $BCD$ and magnitude bounded by $D$. Projecting the steered
+front force onto the body axes gives
+$m(\dot v_y+v_xr)=F_{yf}\cos\delta+F_{yr}$ and
+$I_z\dot r=l_fF_{yf}\cos\delta-l_rF_{yr}$. The longitudinal balance adds
+the commanded rear force and the front projection $-F_{yf}\sin\delta$.
+The predictor blends toward kinematic motion at low speeds.
+
+The simulated plant deliberately uses a different tyre law. A friction
+circle leaves lateral capacity $H=\sqrt{\max(0,(\mu F_z)^2-F_x^2)}$. For
+$H>0$, set $z=C_\alpha\tan(\alpha)/(3H)$ for cornering stiffness $C_\alpha$.
+The Fiala brush law in the plant uses
+$F_y=H z(3-3|z|+z^2)$ for $|z|<1$ and saturates to
+$H\,\operatorname{sgn}(\alpha)$ at or beyond the transition. The branches
+agree at the transition and the linear slope at zero slip is $C_\alpha$.
+The plant also models rear load transfer and a steer-rate-limited actuator;
+neither model is a calibration to a physical vehicle.
+
+\section{Implementation}
+The Python library exposes the filter independently of the proposer. The
+reference numerical path uses acados, with CasADi also used for model
+expressions and reference problems. The supervisor uses the full filter-call
+time for its deadline decision, while caller logs distinguish solve time.
+On a rejected solve, it can replay the stored input tail (no feedback term)
+or use the terminal controller. STOP uses zero Twist for differential drive
+or straight bounded braking in racing when a usable estimate is available.
+This is an output contract, not a physical stop guarantee. Recovery requires
+consecutive good solves.
+
+The ROS~2 node filters Nav2 commands with a nominal differential-drive
+PSF; it does not use racing uncertainty modules. In the filtered-delay mode
+the delay queue receives the filter output. The benchmark caller, not the
+filter, writes step logs.
+
+\begin{figure*}[t]
+ \centering
+ \includegraphics[width=.94\textwidth]{architecture.pdf}
+ \caption{Current library/caller split and the nominal ROS~2 path
+ (\texttt{docs/assets/architecture.svg}).}
+\end{figure*}
+
+\section{Evidence}
+\subsection{Two-lap racing benchmark}
+We compare bypass (B0), the nominal PSF (B2), quadrature tightening (Full)
+and an oracle MPC that knows the exact plant and has no delay (B4). Each
+variant ran the same 100 seeds per track, with randomized friction, sensor
+noise and actuation delay. Episode manifests record a clean source tree, and
+all returned files matched their checksums~\cite[Sec.~9]{results}.
+
+\begin{table}[ht]
+ \caption{Two-lap episodes, 100 per cell~\cite[Sec.~9.2]{results}.}
+ \centering
+ \label{tab:racing}
+ \begin{tabular}{lrrrr}
+ \toprule
+ & B0 & B2 & Full & B4 \\
+ \midrule
+ Spielberg: violating & 100 & 7 & 5 & 0 \\
+ Spielberg: finished & 15 & 81 & 82 & 100 \\
+ Hockenheim: violating & 100 & 88 & 91 & 0 \\
+ Hockenheim: finished & 4 & 12 & 3 & 88 \\
+ \bottomrule
+ \end{tabular}
+\end{table}
+
+\begin{figure}[ht]
+ \centering
+ \includegraphics[width=\columnwidth]{first_violations.pdf}
+ \caption{Share of episodes with a violation over simulated time. The dashed
+ line marks the 300\,s limit of earlier runs~\cite[Sec.~9.2]{results}.}
+\end{figure}
+
+On Spielberg the 95\% interval for Full is 1.6--11.3\%. Two seeds failed only
+with Full and four only with B2 (exact McNemar $p=0.69$), so the margins are
+not shown to help. Full-call p99 was 33.1\,ms for Full and 22.3\,ms for B2.
+The solver reported hard infeasibility in 17.7\% of Full steps on Spielberg
+and 61.9\% on Hockenheim, against a target below 0.5\%.
+
+On Hockenheim, 65 of the 91 Full failures begin between 3.6 and 3.8\,km along
+the 4.6\,km lap, and B2 fails in the same place. Earlier 300\,s runs reported
+0/50 violations there because they ended near 2.7\,km. B4 had no violation, so
+the section can be driven in this simulator. The cause is not established.
+
+\subsection{Robustness and shock tests}
+With a Pure Pursuit proposer on Spielberg, Full violated in 3 of 368 episodes
+(0.82\%, 95\% interval 0.17--2.36\%); the target was
+zero~\cite[Sec.~9.3]{results}. In the wet-hairpin and GNSS-outage suite, a
+certainty threshold of 0.9 was chosen on development seeds and tested once on
+30 held-out pairs. The residual-aware filter had 0 violations against 3 for B2
+($p=0.25$), but it was in STOP for 99.6\% of steps and averaged
+0.05\,m/s~\cite[Sec.~9.4]{results}. Low violations alone do not establish
+usefulness.
+
+\begin{figure}[ht]
+ \centering
+ \includegraphics[width=\columnwidth]{ensemble_reliability.pdf}
+ \caption{Historical calibration diagnostic~\cite[Secs.~2, 7]{results}.
+ Joint coverage was in band; the marginal criterion was missed as reported.}
+\end{figure}
+
+\begin{figure}[ht]
+ \centering
+ \includegraphics[width=\columnwidth]{fig5_timing.pdf}
+ \caption{Historical timing breakdown and solve-time distribution
+ ~\cite[Secs.~3, 7]{results}. Solve latency is not full filter-call latency.}
+\end{figure}
+
+\subsection{Local Gazebo sweep}
+The local TurtleBot3 Waffle sweep paired the same 30 scenarios across four
+modes, with injected delay after filtering in the filtered-delay
+arm~\cite[Sec.~8]{results}. All 120 scenario--mode pairs ultimately reached
+the goal. The 17 additional attempts timed out before goal dispatch; they
+are startup failures and are inconclusive for task-level clearance. D3
+counts sampled geometric overlap (signed clearance at or below zero) from
+odometry and obstacle geometry where measurable, even if a run is incomplete.
+Contact messages are tabulated separately; silence on that topic is not a
+clearance measure.
+
+\begin{table}[ht]
+ \caption{Local Gazebo simulation~\cite[Sec.~8]{results}. Failures are
+ pre-goal; D3 counts use available clearance samples.}
+ \centering
+ \label{tab:gazebo}
+ \begin{tabular}{lrrrr}
+ \toprule
+ Mode & Goals & Failures & D3 overlaps & Tick p99 (ms) \\
+ \midrule
+ Unfiltered & 30 & 6 & 0 & -- \\
+ Filtered & 30 & 5 & 0 & 3.19 \\
+ Unfiltered-delay & 30 & 5 & 0 & -- \\
+ Filtered-delay & 30 & 1 & 0 & 3.59 \\
+ \bottomrule
+ \end{tabular}
+\end{table}
+
+The filtered modes met the $<12$\,ms p99 target, but the filtered no-delay
+mode averaged 49.97\,Hz, below 50\,Hz. The injector queues the smoother
+proposal in unfiltered-delay and the filter output in filtered-delay.
+Of the recorded receipt-to-publication delay samples for released commands,
+138/8,401 in unfiltered-delay and 537/40,251 in filtered-delay were outside
+40--80\,ms. The filtered-delay maximum was 83.6\,ms~\cite[Sec.~8]{results}.
+These are not actuator response times. Zero measured overlaps in both arms
+leaves the incremental collision effect undetermined.
+
+\section{Failure analysis and limitations}
+The main limitation is transfer: the filter fails on most Hockenheim episodes.
+Replays of 14 earlier failures all failed again. In 12 of them the filter was
+in a fallback mode when the car left the track, and in the other two it had
+left one at most 0.14\,s earlier~\cite[Sec.~9.5]{results}. The ensemble, timing
+and calibration figures come from historical runs whose full data has not been
+verified. The ensemble diagnostic reports joint coverage of 0.952 but
+misses the marginal gate; mean certainty rose on wet data instead of
+falling~\cite[Sec.~2]{results}. The archive also reports standstill reverse
+creep before the D43 brake correction~\cite[Sec.~4]{results}. These results
+motivate separating solver failures, true violations, emergency-mode usage,
+and useful progress. The current benchmark accounting marks missing and
+failed episodes adverse rather than treating missing logs as success.
+Neither stochastic margins nor observed fallback behavior establish
+closed-loop safety for unmodeled disturbances or hardware.
+
+\section{Reproduction}
+With the reference Docker image built (\texttt{make docker-build}), run
+the artifact-free two-arm smoke from the repository root:
+\begin{verbatim}
+variants='[B0_no_filter,B2_nominal_psf]'
+make bench ARGS="benchmarks/run_mc.py \
+  experiment=final_smoke \
+  experiment.variants=$variants"
+\end{verbatim}
+This exercises the pipeline, not the two-lap result. The CLAIX runbook
+describes the full runs, and \texttt{benchmarks/claix\_evidence.py} rebuilds
+the tables from the returned data.
+
+\begin{thebibliography}{00}
+\bibitem{psf} K. P. Wabersich and M. N. Zeilinger, ``A predictive safety
+filter for learning-based control of constrained nonlinear dynamical
+systems,'' arXiv:1812.05506.
+\bibitem{tube} D. Q. Mayne, M. M. Seron, and S. V. Rakovi\'c, ``Robust model
+predictive control of constrained linear systems with bounded
+disturbances,'' \emph{Automatica}, 2005.
+\bibitem{cbf} A. D. Ames et al., ``Control barrier functions: Theory and
+applications,'' \emph{European Control Conference}, 2019.
+\bibitem{delay} D. Kalaria, Q. Lin, and J. M. Dolan, arXiv:2109.07101.
+\bibitem{results} SafeFilter, ``Benchmark results,'' repository
+\href{https://github.com/infinityengi/safefilter/blob/cb4f437b1f2df7c62497f0d26c35b8b64543bb94/docs/results.md}{\texttt{docs/results.md} at \texttt{cb4f437}}.
+\end{thebibliography}
+\end{document}

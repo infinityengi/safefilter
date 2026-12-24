@@ -19,12 +19,14 @@ _ACTION_CHANGE_WEIGHT = 0.01
 _OFF_TRACK_PENALTY = 0.2
 
 
-def _default_track() -> Track:
-    path = Path("data/tracks/Spielberg.csv")
-    if path.is_file():
-        return Track.from_csv(path)
+def _synthetic_track() -> Track:
     angle = np.linspace(0.0, 2 * np.pi, 64, endpoint=False)
     return Track(np.column_stack((50 * np.cos(angle), 50 * np.sin(angle), np.full((64, 2), 5.0))))
+
+
+def _default_track() -> Track:
+    path = Path("data/tracks/Spielberg.csv")
+    return Track.from_csv(path) if path.is_file() else _synthetic_track()
 
 
 class DynamicFialaVehicleEnv(Env[_GymArray, _GymArray]):  # type: ignore[misc, unused-ignore]
@@ -39,6 +41,7 @@ class DynamicFialaVehicleEnv(Env[_GymArray, _GymArray]):  # type: ignore[misc, u
     """
 
     action_scale = (5000.0, 0.45)
+    control_dt_s = _CONTROL_SUBSTEPS * RacingPlant.dt_s
 
     def __init__(self, track: Track | None = None, *, vehicle_width_m: float = 1.8) -> None:
         """Use the supplied closed track, local Spielberg CSV, or a synthetic circle."""

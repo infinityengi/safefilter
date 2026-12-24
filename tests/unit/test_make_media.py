@@ -11,7 +11,10 @@ pytestmark = pytest.mark.bench
 _BENCHMARKS = Path(__file__).resolve().parents[2] / "benchmarks"
 
 
-def test_demo_uses_logged_trajectories_and_annotates_parquet_rates(tmp_path: Path) -> None:
+@pytest.mark.parametrize("track_source", ["csv", "synthetic_circle"])
+def test_demo_uses_logged_trajectories_and_annotates_parquet_rates(
+    tmp_path: Path, track_source: str
+) -> None:
     pytest.importorskip("matplotlib")
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -59,7 +62,9 @@ def test_demo_uses_logged_trajectories_and_annotates_parquet_rates(tmp_path: Pat
                     {
                         "seeds": {"episode": index + 10},
                         "resolved_config": {
-                            "track_source": str(track_path),
+                            "track_source": (
+                                str(track_path) if track_source == "csv" else "synthetic_circle"
+                            ),
                             "env": {"vehicle_width_m": 1.8},
                             "policy": {"type": "sac", "sha256": "synthetic"},
                         },

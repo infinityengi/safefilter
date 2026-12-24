@@ -35,20 +35,29 @@ class CentrelineBrake:
         if not 0 < self.steer_limit_rad < pi / 2:
             raise ValueError("steering limit must be between zero and pi/2")
 
-    def __call__(self, x: FloatArray) -> FloatArray:
-        """Return ``[rear_longitudinal_force, steer]`` for a Frenet state ``(6,)``."""
+    def emergency_stop(self, x: FloatArray | None) -> FloatArray:
+        """Brake straight; without a usable speed, do not apply signed force."""
+        if x is None:
+            return np.zeros(2)
         if x.shape != (6,) or not np.isfinite(x).all():
             raise ValueError("Frenet state must be finite and have shape (6,)")
-        s, n, heading_error, vx = x[:4]
+        vx = x[3]
         if abs(vx) <= _STOP_SPEED_EPS:
             return np.zeros(2)
         force = -max(-self.brake_force_n, min(self.brake_force_n, _BRAKE_GAIN_N_PER_MPS * vx))
-        if vx < 0:
-            return np.array([force, 0.0])
+        return np.array([force, 0.0])
+
+    def __call__(self, x: FloatArray) -> FloatArray:
+        """Return ``[rear_longitudinal_force, steer]`` for a Frenet state ``(6,)``."""
+        action = self.emergency_stop(x)
+        s, n, heading_error, vx = x[:4]
+        if vx <= _STOP_SPEED_EPS:
+            return action
         kappa = self.curvature_at(float(s))
         if not isfinite(kappa):
             raise ValueError("track curvature must be finite")
         feedforward = atan((_FRONT_AXLE_M + _REAR_AXLE_M) * kappa)
         steer = feedforward - heading_error - atan(1.5 * n / (vx + 0.5))
         limit = self.steer_limit_rad
-        return np.array([force, min(limit, max(-limit, steer))])
+        action[1] = min(limit, max(-limit, steer))
+        return action

@@ -128,9 +128,7 @@ class TubeMpc(SafetyFilter):
                 )
         else:
             raise ValueError(f"unsupported tube MPC solver backend: {solver_backend}")
-        # The supervisor plans from z, but emergency braking needs the last finite measurement.
-        self._measured = np.zeros(model.n_x)
-        super().__init__(model, solver, lambda _: backup(self._measured), config=config)
+        super().__init__(model, solver, backup, config=config)
         self._margins = np.full((config.horizon + 1, 2), min(bounds[0], 0.85 * min_clearance_m))
         self._margins.setflags(write=False)
         self._has_tube = disturbance_bound_m > 0
@@ -140,7 +138,7 @@ class TubeMpc(SafetyFilter):
     def reset(self, x0: FloatArray) -> None:
         """Discard the old tube and warm start; initialize the new centre at ``x0``."""
         super().reset(x0)
-        self._measured[:] = self._centres[0] = x0
+        self._centres[0] = x0
         self._centre_index = 0
 
     def filter(
@@ -155,12 +153,12 @@ class TubeMpc(SafetyFilter):
         start = monotonic()
         if context is not None and "margins" in context:
             raise ValueError("B3 margins must come from the configured disturbance bound")
-        z = x_hat
-        if x_hat.shape == self._measured.shape and np.isfinite(x_hat).all():
-            self._measured[:] = x_hat
-            if self._has_tube and self._centre_index is not None:
-                z = self._centres[self._centre_index]
-        result = super().filter(z, u_plan, t_meas, P_est, context)
+        z = (
+            self._centres[self._centre_index]
+            if self._has_tube and self._centre_index is not None
+            else x_hat
+        )
+        result = self._filter_tick(z, u_plan, t_meas, P_est, context, measured=x_hat)
         action = result.u_safe
         if self._has_tube and result.mode in (FilterMode.NOMINAL, FilterMode.BACKUP_TAIL):
             error = x_hat - z

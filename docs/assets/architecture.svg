@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 380" width="980" height="380" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1090 380" width="1090" height="380" role="img" aria-labelledby="title desc">
   <title id="title">safefilter architecture</title>
-  <desc id="desc">A planner proposes u_plan and an estimator provides x-hat, P and t_meas. SafetyFilter.filter runs delay compensation, the ensemble with certainty, the tightening engine, the acados SQP-RTI solver and the backup supervisor, then sends u_safe to the plant or ROS 2 node and logs a StepRecord to Parquet.</desc>
+  <desc id="desc">A planner proposes u_plan and an estimator provides x-hat, P and t_meas, with optional caller-side delay compensation. NaN or stale inputs skip the solve and go directly to the backup supervisor. Otherwise the filter runs optional ensemble and tightening modules and solves before the supervisor selects a mode. TERMINAL uses feedback, while STOP uses the emergency action. The ROS 2 node uses the nominal predictive safety filter without ensemble, latency or estimator tightening. The benchmark caller logs a StepRecord to Parquet.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#3c4043"/>
@@ -24,7 +24,7 @@
     </style>
   </defs>
 
-  <rect class="bg" x="0" y="0" width="980" height="380" rx="12"/>
+  <rect class="bg" x="0" y="0" width="1090" height="380" rx="12"/>
 
   <!-- Inputs -->
   <rect class="io" x="12" y="70" width="166" height="66" rx="10"/>
@@ -33,65 +33,64 @@
 
   <rect class="est" x="12" y="214" width="166" height="66" rx="10"/>
   <text class="t" x="95" y="241" text-anchor="middle">Estimator</text>
-  <text class="s" x="95" y="261" text-anchor="middle">EKF · AMCL</text>
+  <text class="s" x="95" y="257" text-anchor="middle">EKF · AMCL</text>
+  <text class="s" x="95" y="272" text-anchor="middle">optional delay replay</text>
 
   <!-- Filter container -->
   <rect class="filter" x="220" y="30" width="590" height="290" rx="14"/>
   <text class="h" x="515" y="56" text-anchor="middle">SafetyFilter.filter</text>
 
   <!-- Stages (2 rows) -->
-  <rect class="stage" x="245" y="80" width="165" height="72" rx="8"/>
-  <text class="n" x="257" y="98">1</text>
-  <text class="t" x="327" y="120" text-anchor="middle">DelayCompensator</text>
-  <text class="s" x="327" y="138" text-anchor="middle">replay inputs over τ̂</text>
-
   <rect class="stage" x="432" y="80" width="165" height="72" rx="8"/>
-  <text class="n" x="444" y="98">2</text>
-  <text class="t" x="514" y="120" text-anchor="middle">Ensemble</text>
+  <text class="n" x="444" y="98">1</text>
+  <text class="t" x="514" y="120" text-anchor="middle">Optional ensemble</text>
   <text class="s" x="514" y="138" text-anchor="middle">spread Σ · certainty c</text>
 
   <rect class="stage" x="619" y="80" width="165" height="72" rx="8"/>
-  <text class="n" x="631" y="98">3</text>
-  <text class="t" x="701" y="120" text-anchor="middle">TighteningEngine</text>
+  <text class="n" x="631" y="98">2</text>
+  <text class="t" x="701" y="120" text-anchor="middle">Optional tightening</text>
   <text class="s" x="701" y="138" text-anchor="middle">margins m[i, j]</text>
 
   <rect class="stage" x="619" y="200" width="165" height="72" rx="8"/>
-  <text class="n" x="631" y="218">4</text>
+  <text class="n" x="631" y="218">3</text>
   <text class="t" x="701" y="240" text-anchor="middle">acados solver</text>
   <text class="s" x="701" y="258" text-anchor="middle">SQP-RTI + HPIPM</text>
 
   <rect class="stage" x="432" y="200" width="165" height="72" rx="8"/>
-  <text class="n" x="444" y="218">5</text>
-  <text class="t" x="514" y="240" text-anchor="middle">BackupSupervisor</text>
-  <text class="s" x="514" y="258" text-anchor="middle">NOMINAL → … → STOP</text>
+  <text class="n" x="444" y="218">4</text>
+  <text class="t" x="514" y="234" text-anchor="middle">BackupSupervisor</text>
+  <text class="s" x="514" y="250" text-anchor="middle">TERMINAL → backup(x)</text>
+  <text class="s" x="514" y="266" text-anchor="middle">STOP → emergency_stop</text>
 
   <rect class="stage" x="245" y="200" width="165" height="72" rx="8"/>
   <text class="n" x="257" y="218">0</text>
   <text class="t" x="327" y="240" text-anchor="middle">Input checks</text>
-  <text class="s" x="327" y="258" text-anchor="middle">NaN · staleness → STOP</text>
+  <text class="s" x="327" y="258" text-anchor="middle">NaN / stale: skip solve</text>
 
   <!-- Internal flow -->
-  <path class="edge" d="M327,200 L327,154"/>
-  <path class="edge" d="M410,116 L430,116"/>
+  <path class="edge" d="M327,200 L327,116 L430,116"/>
+  <path class="edge" d="M410,236 L430,236"/>
   <path class="edge" d="M597,116 L617,116"/>
   <path class="edge" d="M701,152 L701,198"/>
   <path class="edge" d="M619,236 L599,236"/>
 
   <!-- Inputs into filter -->
   <path class="edge" d="M178,103 C200,103 205,236 243,236"/>
-  <text class="lbl" x="182" y="92">u_plan</text>
+  <text class="lbl" x="198" y="92" text-anchor="middle">u_plan</text>
   <path class="edge" d="M178,247 C200,247 215,247 243,247"/>
   <text class="lbl" x="95" y="302" text-anchor="middle">x̂, P, t_meas</text>
 
   <!-- Output -->
-  <path class="edge" d="M514,272 L514,300 L850,300 L850,182 L868,182"/>
-  <text class="lbl" x="826" y="294" text-anchor="end">u_safe</text>
-  <rect class="out" x="870" y="148" width="95" height="68" rx="10"/>
-  <text class="t" x="917" y="176" text-anchor="middle">Plant</text>
-  <text class="s" x="917" y="196" text-anchor="middle">sim · ROS 2</text>
+  <path class="edge" d="M514,272 L514,300 L828,300 L828,182 L844,182"/>
+  <text class="lbl" x="805" y="294" text-anchor="end">u_safe</text>
+  <rect class="out" x="846" y="139" width="230" height="86" rx="10"/>
+  <text class="t" x="961" y="163" text-anchor="middle">Simulator / ROS 2 node</text>
+  <text class="s" x="961" y="183" text-anchor="middle">ROS 2: nominal PSF</text>
+  <text class="s" x="961" y="200" text-anchor="middle">no ensemble, latency or</text>
+  <text class="s" x="961" y="215" text-anchor="middle">estimator tightening</text>
 
   <!-- Logging -->
-  <path class="dash" d="M470,272 L470,338"/>
-  <rect class="log" x="380" y="340" width="180" height="30" rx="8"/>
-  <text class="s" x="470" y="360" text-anchor="middle">StepRecord → Parquet log</text>
+  <path class="dash" d="M653,300 L653,338"/>
+  <rect class="log" x="494" y="340" width="318" height="30" rx="8"/>
+  <text class="s" x="653" y="360" text-anchor="middle">Caller (benchmarks) logs StepRecord → Parquet</text>
 </svg>

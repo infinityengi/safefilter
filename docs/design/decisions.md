@@ -164,3 +164,28 @@ overdamped bidirectional velocity damping (`_BRAKE_GAIN_N_PER_MPS = 5000.0`,
 2500 N), settles smoothly to `vx = 0` under `<= 60 ms` delay without reverse creep, and
 actively brakes any `vx < 0`. `B0_no_filter`, `B1_ecbf_qp`, `B4_oracle_mpc`, and
 `m8_evidence` are unaffected and retained from pre-D43 runs.
+
+**D44 (Hard-infeasibility metric).** Count a logged step as hard-infeasible
+when `solver_status` is 4 (acados QP failure) or 9 (infeasible). Count other
+nonzero statuses separately. Divide by steps with recorded solver status,
+not planned episodes or steps. Report missing seeds separately; if there
+are no recorded statuses, leave the rate unavailable rather than zero.
+
+### D45 (proposed, owner decides): M6 coverage target
+
+The historical M6 results missed the 93.5–96.5% per-dimension gate:
+coverage was 99.08% for longitudinal velocity, 97.57% for lateral
+velocity, and 97.69% for yaw rate. Historical joint Bonferroni coverage
+was 95.2%, within the corresponding joint target band. The original
+splits are unavailable locally, so independence remains unverified;
+wet-surface certainty also rose. Joint calibration does not establish
+that every dimension is well calibrated or that the OOD gate passed.
+
+- **Retain the per-dimension gate.** Record the miss, preserve the original
+  acceptance criterion, and require fresh held-out evidence before sign-off.
+- **Adopt a joint gate for future runs.** Predeclare it for the vector
+  prediction target and keep reporting every marginal and the wet/OOD
+  diagnostics; do not retrospectively turn the marginal miss into a pass.
+
+No retuning or acceptance change is made here. Owner item O6 decides which
+gate future M6 evidence must meet.

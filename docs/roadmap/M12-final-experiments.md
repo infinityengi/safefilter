@@ -30,5 +30,30 @@ McNemar, Wilcoxon, bootstrap CIs, Holm; failure taxonomy. Targets (build plan, e
 unfiltered > 80 % violations; full safefilter < 2 % with < 6 % lap-time loss and < 0.5 % hard
 infeasibility; each tightening term significant. Video ≤ 90 s. Fresh-clone one-command demo.
 
+For new runs with a lap target, episode manifests record completion, stop reason,
+and simulated elapsed time at the end of the finishing 20 ms driver step. This
+is the total time for the configured laps, not an interpolated crossing time.
+`summarize_runs.py` carries these values into `summary.json`; `stats.py` reports
+completion and paired median percentage time loss relative to `--reference`
+(use `B4_oracle_mpc` for the B4 comparison). Compare only matching tracks, lap
+targets and conditions. The time comparison includes only pairs with two
+recorded finish times and does not exclude constraint violations; read it with
+the completion and violation results. Missing seeds and old logs without an
+outcome are unknown for completion, not assumed timeouts. The reported lower
+bound treats unknowns as non-completions; the denominator is the union of
+comparison seeds, and the exact rate is omitted until all outcomes are known.
+Keep the historical 15,000-step results as fixed-duration progress evidence,
+not lap-loss evidence: two laps in 300 s would require roughly 28.77 m/s at
+Spielberg and 30.47 m/s at Hockenheim, versus the 9.2 m/s soft target. Predeclare
+a distinct lap suite and its timeout before collecting evidence for the 6% gate.
+The Pareto figure includes completion counts and unknowns. Intervention cost
+is the time integral of the pre-delay command difference's Euclidean norm after
+dividing drive force and steering by their respective action scales. Its units are seconds;
+this is an arbitrary normalized comparison metric, not a physical energy or
+safety measure. Paired cost deltas include nonfinishers and can be biased by
+different episode lengths; inspect duration and completion alongside them.
+Neither nonzero solver statuses nor generic solver failures establish the
+hard-infeasibility rate.
+
 ## Pitfalls
 Never discard failed seeds. Claims stay inside spec §1.2.

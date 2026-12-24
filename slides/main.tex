@@ -1,0 +1,144 @@
+\documentclass[aspectratio=169]{beamer}
+\usepackage{booktabs}
+\graphicspath{{../runs/release-figures/}}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+\newcommand{\resultlink}[1]{%
+  \href{https://github.com/infinityengi/safefilter/blob/cb4f437b1f2df7c62497f0d26c35b8b64543bb94/docs/results.md}{\scriptsize Source: docs/results.md at cb4f437, #1}}
+\title{SafeFilter}
+\subtitle{Predictive command filtering in simulation}
+\author{SafeFilter project}
+\date{}
+\begin{document}
+
+\begin{frame}
+ \titlepage
+ \centering
+ \href{https://github.com/infinityengi/safefilter/blob/main/docs/assets/hero_spielberg.gif}%
+ {Watch a historical Spielberg replay}
+\end{frame}
+
+\begin{frame}{The gap: a proposal is not an actuator command}
+ \begin{block}{Leave the proposer in place}
+  A racing policy optimizes progress; Nav2 computes navigation commands.
+  The filter checks a rollout and replaces the first command when needed.
+ \end{block}
+ \begin{block}{Ask two separate questions}
+  Does predictive filtering help against bypass? Do added uncertainty
+  margins improve on the nominal predictive filter?
+ \end{block}
+ \begin{block}{Measure both safety and usefulness}
+  Count adverse episodes and failures, progress, intervention and time.
+  A stationary vehicle is not evidence of useful autonomy.
+ \end{block}
+\end{frame}
+
+\begin{frame}{From estimated state to applied command}
+ \centering
+ \includegraphics[width=\linewidth,height=.75\textheight,keepaspectratio]{architecture.pdf}
+\end{frame}
+
+\begin{frame}{Make the smallest acceptable command change}
+ \[
+ \min_{x,u}\|u_0-u^{p}\|_R^2+\ell_{\rm reg}
+ \quad
+ \text{s.t. }\ x_{i+1}=f_i(x_i,u_i),\
+ h_j(x_i,u_i)+m_{ij}\le 0,\ x_N\in\mathcal X_f .
+ \]
+ \begin{itemize}
+  \item Nominal argument: shift a feasible plan and append a terminal
+        action, assuming exact dynamics and an invariant terminal set.
+  \item Add margins for model residuals, estimator covariance and residual
+        delay. These do not imply a joint risk bound.
+  \item On rejected solves: stored tail, terminal feedback or emergency
+        STOP, depending on the supervisor state.
+ \end{itemize}
+\end{frame}
+
+\begin{frame}{Demo 1: two laps on two tracks}
+ \begin{columns}[T,onlytextwidth]
+  \column{.45\linewidth}
+  \begin{itemize}
+   \item Reuse the proposal policy and share episode seeds across variants.
+   \item Compare bypass, nominal PSF, full tightening and ablations.
+   \item 100 episodes per variant and track, with random friction, sensor
+         noise and delay.
+   \item Trace shown: an older run.
+  \end{itemize}
+  \column{.54\linewidth}
+  \includegraphics[width=\linewidth,height=.64\textheight,keepaspectratio]{fig1_track.pdf}
+ \end{columns}
+ \resultlink{section 9}
+\end{frame}
+
+\begin{frame}{The filter helps on Spielberg but fails on Hockenheim}
+ \begin{columns}[T,onlytextwidth]
+  \column{.50\linewidth}
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{lrrr}
+   \toprule
+   Left the track & Bypass & Nominal & Full \\
+   \midrule
+   Spielberg & 100/100 & 7/100 & 5/100 \\
+   Hockenheim & 100/100 & 88/100 & 91/100 \\
+   \bottomrule
+  \end{tabular}
+  \par\medskip
+  The added margins show no significant benefit over nominal ($p=0.69$ and
+  $p=0.58$). Most Hockenheim failures start 3.6--3.8 km into the lap; earlier
+  runs stopped at about 2.7 km. The cause is not established.
+  \column{.49\linewidth}
+  \includegraphics[width=\linewidth]{first_violations.pdf}
+ \end{columns}
+ \medskip
+ \resultlink{section 9.2}
+\end{frame}
+
+\begin{frame}{Missed targets, timing and calibration}
+ \begin{columns}[T,onlytextwidth]
+  \column{.46\linewidth}
+  \begin{itemize}
+   \item Robustness: 3/368 violations; the target was zero.
+   \item Shock: 0/30 against 3/30 for nominal ($p=0.25$), but stopped for
+         99.6\% of steps.
+   \item Hard infeasibility: 17.7\% and 61.9\% of steps; target below 0.5\%.
+   \item Full-call p99 on Spielberg: 33.1 ms, nominal 22.3 ms.
+   \item Certainty rose on wet data.
+  \end{itemize}
+  \column{.53\linewidth}
+  \includegraphics[width=\linewidth,height=.60\textheight,keepaspectratio]{ensemble_reliability.pdf}
+ \end{columns}
+ \resultlink{sections 2 and 9}
+\end{frame}
+
+\begin{frame}{Demo 2: local Gazebo, no collision contrast}
+ \begin{itemize}
+  \item 30 scenarios across four modes: 120/120 pairs reached the goal,
+        with 17 additional pre-goal timeout attempts retained.
+  \item Zero sampled D3 overlaps in either arm. Pre-goal timeouts were
+        inconclusive, not successes.
+  \item Filtered p99 tick time: 3.19 ms (no delay), 3.59 ms (delay);
+        no-delay filter averaged 49.97 Hz, below the 50 Hz target.
+  \item The filtered-delay queue took filter outputs, not smoother
+        proposals. Recorded injector delay was outside 40--80 ms for
+        537/40{,}251 samples, with a maximum of 83.6 ms.
+ \end{itemize}
+ \resultlink{section 8 (local simulation)}
+\end{frame}
+
+\begin{frame}{What can be reproduced now}
+ \begin{itemize}
+  \item Run the clean-clone synthetic smoke or replay a recorded episode.
+  \item Inspect the benchmark manifest, compare aligned seeds and keep
+        missing episodes adverse.
+  \item STOP and terminal feedback are separate commands; neither the
+        replay nor the nominal feasibility argument validates hardware.
+  \item Rebuild the two-lap tables from the returned data with one script.
+        Next step: find out why the filter fails on Hockenheim.
+ \end{itemize}
+ \centering
+ \href{https://github.com/infinityengi/safefilter}{Repository and reproduction instructions}
+\end{frame}
+\end{document}

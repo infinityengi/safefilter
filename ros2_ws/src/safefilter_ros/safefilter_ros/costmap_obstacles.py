@@ -14,11 +14,15 @@ def obstacle_discs(
     resolution_m: float,
     origin: tuple[float, float, float],
     occupied_threshold: int = 100,
+    *,
+    max_discs: int | None = None,
+    reference: tuple[float, float] = (0.0, 0.0),
 ) -> FloatArray:
-    """Return (x, y, radius) discs in grid header coordinates, before top-K selection.
+    """Return conservative (x, y, radius) discs in grid header coordinates.
 
-    Occupied cells are 8-connected. Each disc encloses the entire cluster's
-    bounding rectangle, including cell corners. Unknown cells (-1) are ignored.
+    By default, enclose each 8-connected component. With ``max_discs``,
+    partition all occupied cells into at most that many enclosing discs,
+    prioritizing clearance from ``reference``. Unknown cells (-1) are ignored.
     """
     cells = np.asarray(grid)
     if cells.ndim != 2 or not cells.size:
@@ -31,6 +35,14 @@ def obstacle_discs(
         raise ValueError("occupied threshold must be in [1, 100]")
     if ((cells < -1) | (cells > 100)).any():
         raise ValueError("occupancy values must be in [-1, 100]")
+    if max_discs is not None:
+        if max_discs < 1:
+            raise ValueError("max_discs must be positive")
+        if not all(map(isfinite, reference)):
+            raise ValueError("reference must be finite")
+        return _bounded_discs(
+            cells >= occupied_threshold, resolution_m, origin, max_discs, reference
+        )
 
     components, count = label(cells >= occupied_threshold, structure=np.ones((3, 3)))
     discs = np.empty((count, 3))
@@ -41,6 +53,69 @@ def obstacle_discs(
         x, y = (cols.start + cols.stop) * scale, (rows.start + rows.stop) * scale
         w, h = cols.stop - cols.start, rows.stop - rows.start
         discs[i] = ox + c * x - s * y, oy + s * x + c * y, scale * sqrt(w * w + h * h)
+    return discs
+
+
+def _bounded_discs(
+    occupied: np.ndarray,
+    resolution_m: float,
+    origin: tuple[float, float, float],
+    max_discs: int,
+    reference: tuple[float, float],
+) -> FloatArray:
+    factor = max((max(occupied.shape) + 59) // 60, 1)
+    if factor > 1:
+        rows, cols = occupied.shape
+        padded = np.pad(occupied, ((0, -rows % factor), (0, -cols % factor)))
+        occupied = padded.reshape(
+            padded.shape[0] // factor, factor, padded.shape[1] // factor, factor
+        ).any(axis=(1, 3))
+        resolution_m *= factor
+    points = np.argwhere(occupied)
+    if not len(points):
+        return np.empty((0, 3))
+
+    ox, oy, yaw = origin
+    c, s = cos(yaw), sin(yaw)
+    dx, dy = reference[0] - ox, reference[1] - oy
+    ref = np.array([(c * dx + s * dy) / resolution_m, (-s * dx + c * dy) / resolution_m])
+
+    def circle(group: np.ndarray) -> tuple[float, float, float]:
+        low, high = group.min(axis=0), group.max(axis=0) + 1
+        y, x = (low + high) / 2
+        radius = float(np.linalg.norm(high - low) / 2)
+        return float(x), float(y), radius
+
+    def clearance(group: np.ndarray) -> float:
+        x, y, radius = circle(group)
+        return float(np.hypot(x - ref[0], y - ref[1]) - radius)
+
+    groups = [points]
+    while len(groups) < max_discs:
+        best = None
+        for i in sorted(range(len(groups)), key=lambda index: clearance(groups[index])):
+            group = groups[i]
+            for axis in (0, 1):
+                low, high = int(group[:, axis].min()), int(group[:, axis].max())
+                for cut in {low + (high - low) * fraction // 4 for fraction in (1, 2, 3)}:
+                    first, second = group[group[:, axis] <= cut], group[group[:, axis] > cut]
+                    if not len(first) or not len(second):
+                        continue
+                    score = -min(clearance(first), clearance(second))
+                    if best is None or score < best[0]:
+                        best = (score, i, first, second)
+            if best is not None:
+                break
+        if best is None:
+            break
+        _, index, first, second = best
+        groups[index : index + 1] = [first, second]
+
+    discs = np.empty((len(groups), 3))
+    for i, group in enumerate(groups):
+        x, y, radius = circle(group)
+        x, y = x * resolution_m, y * resolution_m
+        discs[i] = ox + c * x - s * y, oy + s * x + c * y, radius * resolution_m
     return discs
 
 

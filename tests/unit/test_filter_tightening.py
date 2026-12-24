@@ -1,12 +1,13 @@
 import tracemalloc
 from statistics import NormalDist
-from time import monotonic
+from time import monotonic, sleep
 
 import numpy as np
 import pytest
 from tests.unit.test_ensemble_tube import LinearCar, Predictions, build_tube
 
 from safefilter import FilterConfig, FilterMode, ReasonCode, SafetyFilter
+from safefilter.backup import CentrelineBrake
 from safefilter.tightening import ConstantSchedule, CovarianceTube
 
 
@@ -29,6 +30,37 @@ def setup_filter(horizon=3, modules=(), **options):
     cfg = FilterConfig(horizon=horizon, n_fine=horizon, max_estimate_age_s=1, **options)
     backend = Backend(horizon)
     return SafetyFilter(LinearCar(), backend, lambda x: np.zeros(2), modules, cfg), backend
+
+
+def test_slow_preprocessing_triggers_deadline():
+    class SlowTightening(ConstantSchedule):
+        delay_s = 0.0
+
+        def margins(self, *args):
+            sleep(self.delay_s)
+            return super().margins(*args)
+
+    deadline_s = 0.1
+    module = SlowTightening(3, 2, 0.0)
+    sf, backend = setup_filter(modules=(module,), deadline_s=deadline_s)
+    x, u = np.zeros(6), np.ones(2)
+    assert sf.filter(x, u, monotonic()).mode is FilterMode.NOMINAL
+    module.delay_s = 1.5 * deadline_s
+
+    result = sf.filter(x, u, monotonic())
+
+    assert (result.mode, result.reason) == (FilterMode.BACKUP_TAIL, ReasonCode.DEADLINE_EXCEEDED)
+    assert result.solve_time_s == backend.solve_time_s
+    assert result.total_time_s >= module.delay_s
+
+
+def test_nonfinite_solver_time_still_triggers_stop():
+    sf, backend = setup_filter()
+    backend.solve_time_s = np.nan
+
+    result = sf.filter(np.zeros(6), np.zeros(2), monotonic())
+
+    assert (result.mode, result.reason) == (FilterMode.STOP, ReasonCode.NAN_INPUT)
 
 
 def test_shift_uses_trusted_plan_not_backend_workspace_or_current_proposal():
@@ -148,6 +180,86 @@ def test_nonfinite_corridor_stops_before_solving():
     result = sf.filter(np.zeros(6), np.zeros(2), monotonic(), context={"params": params})
     assert (result.mode, result.reason) == (FilterMode.STOP, ReasonCode.NAN_INPUT)
     assert not hasattr(backend, "margins")
+
+
+@pytest.mark.parametrize("cause", ["stale", "nan", "status_one", "low_certainty"])
+def test_racing_stop_uses_straight_braking(cause):
+    predictions = Predictions(4)
+    predictions.means[0, -1, 0] = 100
+    sf, backend = setup_filter(
+        modules=(build_tube(predictions, 3),) if cause == "low_certainty" else (),
+        certainty_min=0.8,
+    )
+    sf.backup = CentrelineBrake(lambda _: 0.0, 2500.0, 0.45)
+    x = np.array([0.0, 1.0, 0.0, 1.0, 0.0, 0.0])
+    sf.reset(x)
+    backend.status = 1 if cause == "status_one" else 0
+    measured = np.full(6, np.nan) if cause == "nan" else x
+    t_meas = monotonic() - 2 if cause == "stale" else monotonic()
+    result = sf.filter(measured, np.zeros(2), t_meas)
+    assert result.mode is FilterMode.STOP
+    np.testing.assert_array_equal(result.u_safe, [-2500.0, 0.0])
+
+
+def test_racing_terminal_keeps_centreline_steering():
+    sf, backend = setup_filter()
+    sf.backup = CentrelineBrake(lambda _: 0.0, 2500.0, 0.45)
+    x = np.array([0.0, 1.0, 0.0, 1.0, 0.0, 0.0])
+    sf.reset(x)
+    backend.status = 2
+    result = sf.filter(x, np.zeros(2), monotonic())
+    assert result.mode is FilterMode.TERMINAL
+    np.testing.assert_allclose(result.u_safe, [-2500.0, -0.45])
+
+
+def test_stale_racing_estimate_does_not_replace_last_trusted_velocity():
+    sf, _ = setup_filter()
+    sf.backup = CentrelineBrake(lambda _: 0.0, 2500.0, 0.45)
+    trusted = np.array([0.0, 0.0, 0.0, 1.0, 0.0, 0.0])
+    sf.reset(trusted)
+    stale = trusted.copy()
+    stale[3] = -1.0
+    result = sf.filter(stale, np.zeros(2), monotonic() - 2)
+    assert result.mode is FilterMode.STOP
+    np.testing.assert_array_equal(result.u_safe, [-2500.0, 0.0])
+
+
+def test_racing_stop_does_not_hold_signed_brake_force_across_an_estimate_outage():
+    sf, _ = setup_filter()
+    sf.backup = CentrelineBrake(lambda _: 0.0, 2500.0, 0.45)
+    trusted = np.array([0.0, 0.0, 0.0, 1.0, 0.0, 0.0])
+    sf.reset(trusted)
+    t_stale = monotonic() - 2
+    result = sf.filter(trusted, np.zeros(2), t_stale)
+    np.testing.assert_array_equal(result.u_safe, [-2500.0, 0.0])
+    for _ in range(3):
+        result = sf.filter(trusted, np.zeros(2), t_stale)
+        assert result.mode is FilterMode.STOP
+        np.testing.assert_array_equal(result.u_safe, [0.0, 0.0])
+    result = sf.filter(trusted, np.zeros(2), monotonic())
+    assert result.mode is FilterMode.STOP
+    np.testing.assert_array_equal(result.u_safe, [-2500.0, 0.0])
+
+
+@pytest.mark.parametrize("cause", ["stale", "nan"])
+def test_racing_stop_before_first_trusted_estimate_does_not_guess_velocity(cause):
+    sf, _ = setup_filter()
+    sf.backup = CentrelineBrake(lambda _: 0.0, 2500.0, 0.45)
+    x = np.array([0.0, 1.0, 0.0, 4.0, 0.0, 0.0])
+    if cause == "nan":
+        x[0] = np.nan
+    result = sf.filter(x, np.zeros(2), monotonic() - (2 if cause == "stale" else 0))
+    assert result.mode is FilterMode.STOP
+    np.testing.assert_array_equal(result.u_safe, [0.0, 0.0])
+
+
+def test_racing_brakes_from_fresh_estimate_even_if_proposal_is_nonfinite():
+    sf, _ = setup_filter()
+    sf.backup = CentrelineBrake(lambda _: 0.0, 2500.0, 0.45)
+    x = np.array([0.0, 1.0, 0.0, 4.0, 0.0, 0.0])
+    result = sf.filter(x, np.array([np.nan, 0.0]), monotonic())
+    assert result.mode is FilterMode.STOP
+    np.testing.assert_array_equal(result.u_safe, [-2500.0, 0.0])
 
 
 @pytest.mark.parametrize("steps", [0, 1.5, float("nan")])

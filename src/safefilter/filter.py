@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from math import isfinite
 from time import monotonic
 
@@ -42,13 +42,18 @@ class SafetyFilter:
     solver
         Compiled OCP backend.
     backup
-        Terminal / emergency controller.
+        Terminal controller. In STOP, an optional ``emergency_stop(x)`` method
+        follows the same contract as the override below. Legacy controllers
+        without either keep using their ordinary action.
     tightening
         Sources selected at construction (empty = nominal PSF). ``ensemble``,
         ``latency`` and ``estimation`` use their respective config switches;
         a plain ``CovarianceTube`` is an estimator track seeded by ``P_est``.
     config
         Filter settings.
+    emergency_stop
+        Optional override for the STOP controller, e.g. for an adapted model.
+        The callback receives ``None`` if there is no unused trustworthy estimate.
     """
 
     def __init__(
@@ -58,10 +63,13 @@ class SafetyFilter:
         backup: BackupController,
         tightening: Sequence[TighteningModule] = (),
         config: FilterConfig | None = None,
+        *,
+        emergency_stop: Callable[[FloatArray | None], FloatArray] | None = None,
     ) -> None:
         self.model = model
         self.solver = solver
         self.backup = backup
+        self._emergency_stop = emergency_stop
         self.tightening = tuple(tightening)
         self.config = config if config is not None else FilterConfig()
         N, nx, nu = self.config.horizon, model.n_x, model.n_u
@@ -114,6 +122,7 @@ class SafetyFilter:
         self._finite_x = np.empty((N + 1, nx), dtype=bool)
         self._finite_u = np.empty((N, nu), dtype=bool)
         self._last_x = np.zeros(nx)
+        self._emergency_estimate_available = False
         self._plan = np.empty((N, nu))
         self._next = N
         self._supervisor = self._new_supervisor()
@@ -137,6 +146,7 @@ class SafetyFilter:
         if x0.shape != self._last_x.shape or not np.isfinite(x0).all():
             raise ValueError("x0 must be a finite vector matching the model state")
         self._last_x[:] = x0
+        self._emergency_estimate_available = True
         self._have_plan = False
         self._next = self.config.horizon
         self._supervisor = self._new_supervisor()
@@ -241,7 +251,8 @@ class SafetyFilter:
             Measurement timestamp [s] on the filter's monotonic clock; used for
             delay compensation and staleness checks.
         P_est
-            Estimator covariance of ``x_hat`` (enables estimator tightening).
+            Estimator covariance of ``x_hat``. Used for estimator tightening
+            only when an enabled estimator or covariance module is configured.
         context
             Optional stage-major ``params``, ``margins`` (an additional source), and
             ``constraint_gradients`` (N+1, n_c, n_x). Racing uses ``[curvature,
@@ -253,17 +264,38 @@ class SafetyFilter:
         and input at the tail. Before the first plan, repeat the estimate and proposal.
         Predictions and computed margins borrow storage; copy them if retained.
         """
+        return self._filter_tick(x_hat, u_plan, t_meas, P_est, context, measured=x_hat)
+
+    def _filter_tick(
+        self,
+        x_hat: FloatArray,
+        u_plan: FloatArray,
+        t_meas: float,
+        P_est: FloatArray | None,
+        context: dict[str, object] | None,
+        *,
+        measured: FloatArray,
+    ) -> FilterResult:
         start = monotonic()
-        if x_hat.shape != (self.model.n_x,) or u_plan.shape != (self.model.n_u,):
+        if (
+            x_hat.shape != (self.model.n_x,)
+            or measured.shape != x_hat.shape
+            or u_plan.shape != (self.model.n_u,)
+        ):
             raise ValueError("x_hat and u_plan must be vectors matching the model dimensions")
-        finite_x = bool(np.isfinite(x_hat).all())
         finite_u = bool(np.isfinite(u_plan).all())
-        invalid = not (finite_x and finite_u and isfinite(t_meas))
-        if P_est is not None:
-            invalid |= not np.isfinite(P_est).all()
+        estimate_valid = (
+            isfinite(t_meas)
+            and bool(np.isfinite(measured).all())
+            and (P_est is None or bool(np.isfinite(P_est).all()))
+        )
+        invalid = not (
+            estimate_valid and finite_u and (measured is x_hat or bool(np.isfinite(x_hat).all()))
+        )
         stale = start - t_meas > self._max_age_s
-        if finite_x:
-            self._last_x[:] = x_hat
+        if estimate_valid and not stale:
+            self._last_x[:] = measured
+            self._emergency_estimate_available = True
 
         status, solve_time_s, residual, max_slack = -1, 0.0, 0.0, 0.0
         margins = self._margins
@@ -298,13 +330,13 @@ class SafetyFilter:
 
         mode, reason = self._supervisor.update(
             status=status,
-            solve_time_s=solve_time_s,
+            solve_time_s=monotonic() - start,
             max_slack=max_slack,
             residual=residual,
             plan_exhausted=self._next == self.config.horizon,
             certainty=certainty if self.config.use_certainty_constraint else 1.0,
             estimate_stale=stale,
-            nan_detected=invalid,
+            nan_detected=invalid or not isfinite(solve_time_s),
         )
         if mode is FilterMode.NOMINAL:
             if self._modules or self._gate_only:
@@ -318,7 +350,17 @@ class SafetyFilter:
             self._next += 1
         else:
             self._have_plan = False
-            action = self.backup(self._last_x)
+            emergency = None
+            if mode is FilterMode.STOP:
+                emergency = self._emergency_stop
+                if emergency is None:
+                    emergency = getattr(self.backup, "emergency_stop", None)
+            if emergency is not None:
+                # Do not keep applying signed force from the same lost estimate.
+                action = emergency(self._last_x if self._emergency_estimate_available else None)
+                self._emergency_estimate_available = False
+            else:
+                action = self.backup(self._last_x)
             if action.shape != (self.model.n_u,) or not np.isfinite(action).all():
                 raise ValueError("backup action must be a finite vector matching the model input")
 

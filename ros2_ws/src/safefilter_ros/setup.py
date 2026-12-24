@@ -8,7 +8,10 @@ setup(
         ("share/ament_index/resource_index/packages", ["resource/safefilter_ros"]),
         ("share/safefilter_ros", ["package.xml"]),
         ("share/safefilter_ros/config", ["config/params.yaml"]),
-        ("share/safefilter_ros/launch", ["launch/safefilter.launch.py"]),
+        (
+            "share/safefilter_ros/launch",
+            ["launch/safefilter.launch.py", "launch/tb3_trial.launch.py"],
+        ),
     ],
     install_requires=["setuptools", "safefilter"],
     tests_require=["pytest"],

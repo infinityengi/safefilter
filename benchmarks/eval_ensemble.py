@@ -6,6 +6,9 @@ records their hashes. In that data directory, supply a separate in-distribution
 ``heldout.parquet`` and the collector's three ``ood_*.parquet`` files, all with
 episode IDs disjoint across splits. Use ``--held-out`` to select another file or
 ``--dataset-dir`` to locate moved data. The collector does not create the held-out split.
+Wet data must include ``regime`` and ``friction`` metadata, labelled ``wet`` with
+positive friction below the default nominal plant friction. This checks labels,
+not independent provenance or correctness of the underlying trajectories.
 
 Output in ENSEMBLE_DIR:
 
@@ -33,6 +36,7 @@ from pathlib import Path
 import numpy as np
 
 from safefilter.learn.dataset import ResidualDataset, load_dataset
+from safefilter.sim.plant import PlantParams
 from safefilter.types import FloatArray
 from safefilter.uncertainty import NumpyEnsemble, conformal_scale, interval_coverage, upsi_certainty
 
@@ -41,6 +45,27 @@ _OOD_NAMES = ("hockenheim", "nuerburgring", "wet")
 _JOINT_LEVEL = 0.95
 _MARGINAL_TARGET = (0.935, 0.965)
 _BATCH_SIZE = 512
+
+
+def _validate_wet_metadata(path: Path) -> None:
+    import pyarrow.parquet as pq
+
+    required = ("regime", "friction")
+    if not set(required).issubset(pq.read_schema(path).names):
+        raise ValueError(f"wet data {path} must contain regime and friction metadata")
+    table = pq.read_table(path, columns=list(required))
+    if any(table[column].null_count for column in required):
+        raise ValueError(f"wet data {path} must not contain null metadata")
+    try:
+        friction = np.asarray(table["friction"].to_numpy(), dtype=np.float64)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"wet data {path} must have numeric friction") from exc
+    if (
+        any(label != "wet" for label in table["regime"].to_pylist())
+        or not np.isfinite(friction).all()
+        or np.any((friction <= 0) | (friction >= PlantParams().friction))
+    ):
+        raise ValueError(f"wet data {path} must be labelled wet with positive sub-nominal friction")
 
 
 def auroc(in_distribution: FloatArray, out_of_distribution: FloatArray) -> float:
@@ -136,6 +161,8 @@ def _load_splits(
             if digest != config["dataset_sha256"][path.name]:
                 raise ValueError(f"{path} does not match the training manifest SHA-256")
         dataset = load_dataset(path)
+        if name == "wet":
+            _validate_wet_metadata(path)
         episodes = set(dataset.episode_ids.tolist())
         if (
             not episodes

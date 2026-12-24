@@ -54,7 +54,8 @@ ARG BASE
 RUN if [ "${BASE}" = "ros:jazzy-ros-base" ]; then \
         apt-get update && apt-get install -y --no-install-recommends \
             python3-colcon-common-extensions python3-setuptools \
-            ros-jazzy-launch-testing ros-jazzy-tf2-ros-py ros-jazzy-visualization-msgs \
+            ros-jazzy-launch-testing ros-jazzy-nav2-msgs \
+            ros-jazzy-tf2-ros-py ros-jazzy-visualization-msgs \
         && rm -rf /var/lib/apt/lists/* \
         && printf '%s\n' '#!/bin/sh' 'exec /opt/venv/bin/python /usr/bin/colcon "$@"' \
             > /usr/local/bin/colcon \

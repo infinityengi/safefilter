@@ -102,18 +102,31 @@ for the toy systems; `passthrough_tol` in `FilterConfig`).
 
 ```text
 planner ──u_plan──┐      estimator ──x̂, P, t_meas──┐
+                  │      (optional caller-side delay compensation)
                   ▼                                ▼
-┌─────────────────────────── SafetyFilter.filter ────────────────────────────┐
-│ 0. Input checks (NaN, staleness)  ──fail──► STOP                            │
-│ 1. DelayCompensator: replay committed inputs over τ̂ → x_0, Σ_0             │
-│ 2. Uncertainty: ensemble on previous (shifted) plan → Σ̄, Σ̂, certainty c   │
-│ 3. TighteningEngine: covariance propagation → margins m[i, j]              │
-│ 4. SolverBackend (acados SQP-RTI + HPIPM): update p/bounds, solve          │
-│ 5. BackupSupervisor: trust check → NOMINAL | BACKUP_TAIL | TERMINAL | STOP │
-│ 6. Logger: StepRecord into preallocated ring buffer → Parquet               │
-└────────────────────────────────────┬───────────────────────────────────────┘
-                                     ▼ u_safe → simulator / ROS 2 node
+┌────────────────────────── SafetyFilter.filter ───────────────────────────┐
+│ 0. Input checks: NaN or stale estimate → skip solve, go to supervisor     │
+│ 1. Optional ensemble on shifted plan → residual spread and certainty     │
+│ 2. Optional tightening modules → per-stage margins m[i, j]               │
+│ 3. SolverBackend (acados SQP-RTI + HPIPM): update p/bounds, solve          │
+│ 4. BackupSupervisor → NOMINAL | BACKUP_TAIL | TERMINAL | STOP             │
+│    TERMINAL: backup(x); STOP: backup.emergency_stop(x)                    │
+└──────────────────────────────────┬───────────────────────────────────────┘
+                                   ▼ FilterResult
+             u_safe → simulator or ROS 2 node: nominal PSF (no tightening)
+             caller (benchmarks) logs StepRecord → Parquet
 ```
+
+For invalid or stale input, `BackupSupervisor.update(estimate_stale=…,
+nan_detected=…)` selects STOP without solving. Recovery requires
+`recover_after_k_solves` consecutive good solves. The supervisor checks the
+full filter-call deadline from entry to the supervision decision, including
+tightening and solve. The reported `solve_time_s` remains solve-only. For the racing
+and differential-drive controllers, STOP uses straight braking or zero
+Twist, respectively, instead of TERMINAL feedback (see §8).
+
+The ROS 2 node uses the nominal PSF without ensemble, latency, or estimator
+tightening. The benchmark caller, not the filter, writes the `StepRecord`.
 
 The same flow as a figure, [`docs/assets/architecture.svg`](../assets/architecture.svg)
 (hand-written SVG; reuse it in the README, the report and the slides):
@@ -150,7 +163,7 @@ global registries.
 | `models/` | double integrator, pendulum, kinematic + dynamic single-track (linear / Pacejka tyres, low-speed blend), differential drive; `track.py` TUMFTM loader + C² spline + Frenet | M1–M3, M11 |
 | `constraints/` | box / half-space with gradients, track corridor, terminal sets + sampled invariance check | M1–M3 |
 | `solvers/` | `acados_backend.py` (production), `casadi_backend.py` (IPOPT reference, CI without acados) | M1 |
-| `backup/` | supervisor state machine, shifted-plan + feedback, centreline LQR brake, e-stop | M1, M3 |
+| `backup/` | supervisor state machine, stored-plan replay, centreline brake, e-stop | M1, M3 |
 | `estimation/` | EKF (racing), delay buffer + latency quantile tracker | M2, M8 |
 | `uncertainty/` | NumPy ensemble inference, UPSi certainty, conformal / isotonic calibration | M6–M7 |
 | `tightening/` | L0/L1 schedules, covariance propagation (L2), latency + estimator margins, combination | M7–M8 |
@@ -283,12 +296,24 @@ TERMINAL before it collapses).
 | Mode (tier) | Entered when | Action |
 |---|---|---|
 | NOMINAL (0) | solve status 0, slacks < tol, residual < tol, within deadline | apply `u*_0`, shift warm start |
-| BACKUP_TAIL (1) | status ≠ 0, deadline exceeded, residual or slack too large | apply stored plan `ū_i + K(x − x̄_i)` (shrinking horizon); re-solve next tick |
+| BACKUP_TAIL (1) | status ≠ 0, deadline exceeded, residual or slack too large | replay the next stored input (shrinking horizon); re-solve next tick |
 | TERMINAL (2) | stored plan exhausted, or slack > 0.15 m | centreline LQR brake with friction-limited deceleration (diff drive: brake to stop) |
-| STOP (3) | NaN anywhere, estimate older than limit, certainty < ξ_min for M steps, estimator divergence | straight steering + max safe braking / zero Twist |
+| STOP (3) | nonfinite inputs or solver diagnostics, status 1, estimate older than limit, certainty < ξ_min for M steps | straight steering with bounded racing brake force; zero Twist for differential drive |
 
 Return to NOMINAL only after **K consecutive successful solves** (`recover_after_k_solves`).
-Log every transition with a `ReasonCode`. acados v0.6.1 status codes (verified): 0 success,
+STOP keeps its emergency command during those recovery ticks. Racing reuses the
+standstill damping from D43 without the terminal controller's centreline steering.
+It can use the last trusted estimate for one emergency command if the current
+estimate is invalid or stale. Before a trusted estimate or during continued
+estimate loss it commands zero force and zero steering rather than hold a signed
+force after the car may have changed direction. This does not guarantee a
+physical stop without a usable estimate. The ROS freshness watchdog is separate:
+it publishes zero Twist and requests a filter reset; a filter STOP by itself
+does not reset recovery history.
+
+`BACKUP_TAIL` replays stored inputs; no feedback term is implemented.
+
+Callers can record transitions using `ReasonCode`. acados v0.6.1 status codes (verified): 0 success,
 1 NaN detected, 2 max iter, 3 min step, 4 QP failure, 5 ready (not solved), 6 unbounded,
 7 timeout, 8 QP scaling bounds not satisfied, 9 infeasible. Mapping: skill `acados-ocp`.
 
@@ -520,6 +545,12 @@ React component) placed in `docs/assets/` and embedded in the Zensical page.
 - Demo 2: rosbag2 MCAP + split-screen Gazebo / RViz2 capture with tube markers.
 
 ### 16.4 Video (≤ 90 s; build-plan storyboard, ~75 s)
+
+The storyboard below is a design target, not a record of what happened. The
+simulation release reel uses available replays: synthetic smoke, historical
+Spielberg (not reverified), and one filtered Gazebo trial. The local Gazebo
+sweep showed no unfiltered collision, so the proposed collision-contrast shot
+is not in the reel.
 
 | Time | Shot |
 |---|---|

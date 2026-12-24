@@ -30,6 +30,11 @@ class DelayFIFO:
         self._pending: deque[tuple[int, int, FloatArray]] = deque()
         self.receipt_ticks: tuple[int, int] | None = None
 
+    @property
+    def last_output(self) -> FloatArray:
+        """Return a copy of the last delivered sample, or the initial value."""
+        return self._held.copy()
+
     def push(self, sample: FloatArray) -> FloatArray:
         """Enqueue a copy and return the latest delivered sample, or the initial value."""
         jitter = self._rng.randint(1, self._jitter) if self._jitter else 0
@@ -53,6 +58,7 @@ class RacingSensors:
         self, initial_state: FloatArray, *, seed: int, delay_ticks: int = 0, jitter_ticks: int = 4
     ) -> None:
         self._noise = random.Random(seed)
+        self.last_sample_velocity_noise_mps: float | None = None
         self._delay = DelayFIFO(
             initial_state[[0, 1, 2, 3, 5]],
             delay_ticks=delay_ticks,
@@ -71,4 +77,5 @@ class RacingSensors:
             raise ValueError("Position sigma must be finite and nonnegative")
         sigma = (position_sigma_m, position_sigma_m, 0.015, 0.10, 0.02)
         noise = np.array([self._noise.gauss(0.0, std) for std in sigma], dtype=np.float64)
+        self.last_sample_velocity_noise_mps = float(noise[3])
         return self._delay.push(state[[0, 1, 2, 3, 5]] + noise)

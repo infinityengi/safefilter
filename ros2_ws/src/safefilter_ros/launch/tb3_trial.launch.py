@@ -1,3 +1,7 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from ament_index_python.packages import get_package_share_directory
 from launch import LaunchContext, LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
@@ -7,17 +11,17 @@ from launch.actions import (
     IncludeLaunchDescription,
     OpaqueFunction,
     RegisterEventHandler,
+    TimerAction,
 )
-from launch.event_handlers import OnProcessExit
+from launch.event_handlers import OnProcessExit, OnShutdown
 from launch.events import Shutdown
 from launch.events.process import ProcessExited
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import FindExecutable, LaunchConfiguration, PathJoinSubstitution
-from launch_ros.actions import SetParameter, SetRemap
+from launch_ros.actions import Node, SetParameter, SetRemap
 from launch_ros.substitutions import FindPackageShare
 
 _MODES = ("unfiltered", "filtered", "unfiltered-delay", "filtered-delay")
-_SPAWN = ("-2.0", "-0.5")
 
 
 def _include(package: str, launch_file: str, **args: str) -> IncludeLaunchDescription:
@@ -35,8 +39,12 @@ def _finish(event: ProcessExited, context: LaunchContext) -> list[EmitEvent]:
     return [EmitEvent(event=Shutdown(reason="Trial and MCAP recording finished."))]
 
 
-def _trial(context: LaunchContext) -> list[GroupAction | RegisterEventHandler | ExecuteProcess]:
+def _trial(
+    context: LaunchContext,
+) -> list[GroupAction | RegisterEventHandler | TimerAction | ExecuteProcess]:
     mode = LaunchConfiguration("mode").perform(context)
+    spawn_x = LaunchConfiguration("spawn_x").perform(context)
+    spawn_y = LaunchConfiguration("spawn_y").perform(context)
     filtered = mode in ("filtered", "filtered-delay")
     delayed = mode.endswith("-delay")
     command_topics = ["/cmd_vel_nav", "/cmd_vel_smoothed", "/cmd_vel"]
@@ -48,7 +56,49 @@ def _trial(context: LaunchContext) -> list[GroupAction | RegisterEventHandler | 
         )
         command_topics.append("/cmd_vel_presafe")
     if filtered and delayed:
-        command_topics.append("/cmd_vel_presafe_delayed")
+        command_topics.append("/cmd_vel_safe_predelay")
+
+    contact_topics: list[str] = []
+    contact_actions: list[TimerAction | RegisterEventHandler] = []
+    simulation_args = {}
+    if LaunchConfiguration("record_contacts").perform(context) == "true":
+        from safefilter_ros.contact_instrumentation import instrument
+
+        share = Path(get_package_share_directory("nav2_minimal_tb3_sim"))
+        directory = TemporaryDirectory(prefix="safefilter_contacts_")
+        generated = Path(directory.name)
+        contact_topics = instrument(
+            share / "urdf" / "gz_waffle.sdf.xacro",
+            share / "worlds" / "tb3_sandbox.sdf.xacro",
+            generated,
+        )
+        simulation_args = {
+            "robot_sdf": str(generated / "robot.sdf.xacro"),
+            "world": str(generated / "world.sdf.xacro"),
+        }
+
+        def cleanup(_: LaunchContext) -> list:
+            directory.cleanup()
+            return []
+
+        contact_actions = [
+            TimerAction(
+                period=12.0,
+                actions=[
+                    Node(
+                        package="ros_gz_bridge",
+                        executable="parameter_bridge",
+                        arguments=[
+                            f"{topic}@ros_gz_interfaces/msg/Contacts[gz.msgs.Contacts"
+                            for topic in contact_topics
+                        ],
+                        parameters=[{"use_sim_time": True}],
+                        output="screen",
+                    )
+                ],
+            ),
+            RegisterEventHandler(OnShutdown(on_shutdown=[OpaqueFunction(function=cleanup)])),
+        ]
 
     simulation = _include(
         "nav2_bringup",
@@ -57,8 +107,9 @@ def _trial(context: LaunchContext) -> list[GroupAction | RegisterEventHandler | 
         use_rviz="False",
         use_sim_time="True",
         use_composition="False",
-        x_pose=_SPAWN[0],
-        y_pose=_SPAWN[1],
+        x_pose=spawn_x,
+        y_pose=spawn_y,
+        **simulation_args,
     )
     chain = _include(
         "safefilter_ros",
@@ -85,7 +136,8 @@ def _trial(context: LaunchContext) -> list[GroupAction | RegisterEventHandler | 
             "--runs-dir",
             LaunchConfiguration("runs_dir"),
             "--spawn",
-            *_SPAWN,
+            spawn_x,
+            spawn_y,
             "--goal",
             LaunchConfiguration("goal_x"),
             LaunchConfiguration("goal_y"),
@@ -103,6 +155,9 @@ def _trial(context: LaunchContext) -> list[GroupAction | RegisterEventHandler | 
             "/clock",
             odom,
             *command_topics,
+            *(["/safefilter/delay_s"] if delayed else []),
+            *(["/safefilter/tick_duration_s"] if filtered else []),
+            *contact_topics,
             "--record-topics",
             "/clock",
             odom,
@@ -115,13 +170,20 @@ def _trial(context: LaunchContext) -> list[GroupAction | RegisterEventHandler | 
             f"{action}/_action/status",
             f"{action}/_action/feedback",
             *command_topics,
-            *(["/intervention", "/safefilter/tube"] if filtered else []),
+            *(
+                ["/intervention", "/safefilter/tube", "/safefilter/tick_duration_s"]
+                if filtered
+                else []
+            ),
+            *(["/safefilter/delay_s"] if delayed else []),
+            *contact_topics,
         ],
         output="screen",
         sigterm_timeout="20",
     )
     return [
         GroupAction([*nav2_overrides, simulation]),
+        *contact_actions,
         GroupAction([chain]),
         RegisterEventHandler(OnProcessExit(target_action=runner, on_exit=_finish)),
         runner,
@@ -135,10 +197,15 @@ def generate_launch_description() -> LaunchDescription:
             DeclareLaunchArgument("mode", default_value="filtered", choices=list(_MODES)),
             DeclareLaunchArgument("headless", default_value="True", choices=["True", "False"]),
             DeclareLaunchArgument("seed", default_value="0"),
+            DeclareLaunchArgument("spawn_x", default_value="-2.0"),
+            DeclareLaunchArgument("spawn_y", default_value="-0.5"),
             DeclareLaunchArgument("goal_x", default_value="1.0"),
             DeclareLaunchArgument("goal_y", default_value="-0.5"),
             DeclareLaunchArgument("runs_dir", default_value="runs"),
             DeclareLaunchArgument("trial_timeout", default_value="120.0"),
+            DeclareLaunchArgument(
+                "record_contacts", default_value="false", choices=["true", "false"]
+            ),
             OpaqueFunction(function=_trial),
         ]
     )

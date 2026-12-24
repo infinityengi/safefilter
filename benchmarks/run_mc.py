@@ -1,5 +1,6 @@
 """Run paired-seed racing episodes and write reproducible benchmark artifacts."""
 
+import hashlib
 import json
 import logging
 import math
@@ -9,6 +10,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from time import perf_counter
+from zipfile import BadZipFile
 
 import hydra
 import numpy as np
@@ -27,7 +29,7 @@ from safefilter.estimation import RacingEKF
 from safefilter.logging import StepRecord, StepRecordRingBuffer
 from safefilter.models import FrenetBicycle, Track
 from safefilter.sim.plant import PlantParams, RacingPlant
-from safefilter.sim.racing_env import DynamicFialaVehicleEnv
+from safefilter.sim.racing_env import DynamicFialaVehicleEnv, _synthetic_track
 from safefilter.sim.sensors import DelayFIFO
 from safefilter.solvers import AcadosRacingBackend, CasadiRacingBackend
 from safefilter.tightening import (
@@ -80,6 +82,7 @@ def _mpc_config(cfg: DictConfig) -> FilterConfig:
         use_latency_tightening=False,
         use_estimation_tightening=False,
         use_certainty_constraint=False,
+        certainty_threshold=cfg.get("certainty_threshold", defaults.certainty_threshold),
         soft_speed_cap_mps=cfg.get("soft_speed_cap_mps", defaults.soft_speed_cap_mps),
     )
 
@@ -393,12 +396,64 @@ def _make_filter(
     elif cfg.get("use_latency_tightening", False) or cfg.get("use_estimation_tightening", False):
         raise ValueError("latency and estimator tightening require racing estimation_mode")
     backend = backend_type(model, corridor, selected, lower, upper, config)
-    return SafetyFilter(model, backend, backup, tightening=tightening, config=config)
+    return SafetyFilter(
+        model,
+        backend,
+        backup,
+        tightening=tightening,
+        config=config,
+        emergency_stop=lambda x: np.clip(backup.emergency_stop(x), lower, upper),
+    )
 
 
 def _margin_peaks(margins: FloatArray) -> FloatArray:
     """Reduce over stages, retaining one peak per constraint."""
     return np.max(margins, axis=0, initial=0.0)
+
+
+def _normalized_intervention_cost(
+    u_safe: FloatArray, action: FloatArray, scale: FloatArray, dt_s: float
+) -> float:
+    return float(np.linalg.norm(u_safe / scale - action)) * dt_s
+
+
+def _preflight_ensembles(cfg: DictConfig) -> dict[str, str]:
+    hashes: dict[str, str] = {}
+    experiment = cfg.experiment
+    for variant in experiment.variants:
+        filter_cfg = cfg.filters[experiment.get("filter_configs", {}).get(variant, variant)]
+        tightening = filter_cfg.get("tightening")
+        if (
+            filter_cfg.backend not in {"casadi", "acados_racing"}
+            or tightening is None
+            or tightening.kind != "ensemble"
+        ):
+            continue
+        weights = Path(to_absolute_path(tightening.ensemble_path))
+        if str(weights) in hashes:
+            continue
+        if not weights.is_file():
+            raise FileNotFoundError(
+                f"ensemble weights not found: {weights}; see docs/GETTING_STARTED.md"
+            )
+        with weights.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        sidecar = weights.with_suffix(".sha256")
+        if sidecar.is_file():
+            if sidecar.read_text(encoding="utf-8").strip().lower() != digest:
+                raise ValueError(f"ensemble weights SHA-256 mismatch: {weights}")
+        else:
+            _LOG.warning(
+                "No ensemble digest sidecar for %s; verify SHA-256 %s against trusted provenance",
+                weights,
+                digest,
+            )
+        try:
+            NumpyEnsemble(weights, n_nodes=1)
+        except (ValueError, KeyError, OSError, EOFError, TypeError, BadZipFile) as exc:
+            raise ValueError(f"invalid ensemble weights: {weights}: {exc}") from exc
+        hashes[str(weights)] = digest
+    return hashes
 
 
 @hydra.main(version_base="1.3", config_path="../configs", config_name="config")
@@ -444,27 +499,54 @@ def main(cfg: DictConfig) -> None:
         _run_suite(run_cfg)
 
 
-def _run_suite(cfg: DictConfig) -> None:
+def _run_suite(
+    cfg: DictConfig,
+    *,
+    replay_seed: int | None = None,
+    replay_track: str | None = None,
+    expected_ensemble_hashes: dict[str, str] | None = None,
+    trace_step: Callable[[dict[str, object]], None] | None = None,
+) -> None:
     experiment = cfg.experiment
     if experiment.episodes < 1 or experiment.max_steps < 1 or not experiment.variants:
         raise ValueError("episodes, max_steps and the number of variants must be positive")
     if len(set(experiment.variants)) != len(experiment.variants):
         raise ValueError("experiment variants must be unique")
+    laps = experiment.get("laps")
+    if laps is not None and (
+        type(laps) not in (int, float) or not math.isfinite(laps) or laps <= 0
+    ):
+        raise ValueError("experiment.laps must be a positive finite number")
 
+    ensemble_hashes = _preflight_ensembles(cfg)
+    if expected_ensemble_hashes is not None and sorted(ensemble_hashes.values()) != sorted(
+        expected_ensemble_hashes.values()
+    ):
+        raise ValueError("ensemble weights do not match the recorded SHA-256 digests")
     master = experiment.master_seed
     seed_offset = experiment.get("seed_offset", 0)
-    seeds = [
-        int(child.generate_state(1, dtype=np.uint64)[0])
-        for child in np.random.SeedSequence(master).spawn(seed_offset + experiment.episodes)[
-            seed_offset:
+    seeds = (
+        [replay_seed]
+        if replay_seed is not None
+        else [
+            int(child.generate_state(1, dtype=np.uint64)[0])
+            for child in np.random.SeedSequence(master).spawn(seed_offset + experiment.episodes)[
+                seed_offset:
+            ]
         ]
-    ]
+    )
     track_path = Path(to_absolute_path(cfg.env.track_csv))
-    if track_path.is_file():
+    if replay_track == "synthetic_circle":
+        track, track_source = _synthetic_track(), replay_track
+    elif track_path.is_file():
         track, track_source = Track.from_csv(track_path), str(track_path)
-    elif experiment.allow_synthetic_track and cfg.env.track_csv == _SPIELBERG_CSV:
+    elif (
+        replay_track is None
+        and experiment.allow_synthetic_track
+        and cfg.env.track_csv == _SPIELBERG_CSV
+    ):
         _LOG.warning("Spielberg CSV not found at %s; using the smoke-test circle", track_path)
-        track, track_source = None, "synthetic_circle"
+        track, track_source = _synthetic_track(), "synthetic_circle"
     else:
         raise FileNotFoundError(f"racing track CSV not found: {track_path}")
     shock = experiment.get("shock")
@@ -476,6 +558,11 @@ def _run_suite(cfg: DictConfig) -> None:
     resolved = OmegaConf.to_container(cfg, resolve=True, throw_on_missing=True)
     if not isinstance(resolved, dict):
         raise TypeError("resolved run configuration must be a mapping")
+    if track_source != "synthetic_circle":
+        with track_path.open("rb") as stream:
+            resolved["track_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+    if ensemble_hashes:
+        resolved["ensemble_artifacts_sha256"] = ensemble_hashes
     policy = cfg.policy
     sac_driver = None
     if policy.type == "sac":
@@ -501,6 +588,7 @@ def _run_suite(cfg: DictConfig) -> None:
             else None
         )
         source_margins: dict[str, FloatArray] = {}
+        safety_filter = None
         if filter_cfg.backend == "oracle_mpc":
             env = wrapped = _OracleRacingEnv(track, vehicle_width_m, filter_cfg)
         else:
@@ -513,6 +601,10 @@ def _run_suite(cfg: DictConfig) -> None:
                 if estimation is None
                 else SafeGymWrapper(env, estimation=estimation, estimated_filter=safety_filter)
             )
+        finish_m = math.inf if laps is None else laps * env.track.length_m
+        if laps is not None and not (0 < finish_m < math.inf):
+            wrapped.close()
+            raise ValueError("experiment.laps must define a positive finite finish distance")
         variant_dir.mkdir(parents=True, exist_ok=True)
         manifest = RunManifest.capture(
             _ROOT,
@@ -555,8 +647,8 @@ def _run_suite(cfg: DictConfig) -> None:
                 delay_ticks = info["delay_ticks"]
                 violated = False
                 progress = 0.0
-                laps = experiment.get("laps")
-                finish_m = math.inf if laps is None else laps * env.track.length_m
+                intervention_cost = 0.0
+                last_trusted_step = None
                 frenet = np.asarray(info["frenet_state"], dtype=np.float64)
                 for step in range(experiment.max_steps):
                     if update_shock is not None:
@@ -566,6 +658,7 @@ def _run_suite(cfg: DictConfig) -> None:
                     else:
                         assert sac_driver is not None
                         action = sac_driver(observation)
+                    before = frenet
                     if estimation is not None:
                         start = perf_counter()
                         source_margins.clear()
@@ -590,6 +683,9 @@ def _run_suite(cfg: DictConfig) -> None:
                     result = info["filter"]
                     if not isinstance(result, FilterResult):
                         raise TypeError("the racing harness must supply a FilterResult")
+                    intervention_cost += _normalized_intervention_cost(
+                        result.u_safe, action, np.asarray(env.action_scale), env.control_dt_s
+                    )
                     margin_m = (
                         float(np.min(np.max(result.margins, axis=0)))
                         if result.margins.size
@@ -645,6 +741,60 @@ def _run_suite(cfg: DictConfig) -> None:
                         )
                     violated |= off_track
                     progress += progress_m
+                    if trace_step is not None:
+                        uses_plan = isinstance(safety_filter, SafetyFilter)
+                        if uses_plan and result.mode is FilterMode.NOMINAL and status == 0:
+                            last_trusted_step = step
+                        elif result.mode in (FilterMode.STOP, FilterMode.TERMINAL):
+                            last_trusted_step = None
+                        solver = (
+                            safety_filter.solver
+                            if isinstance(safety_filter, SafetyFilter)
+                            else None
+                        )
+                        estimate = info.get("filter_x_hat")
+                        trace_step(
+                            {
+                                "step": step,
+                                "solver_status": status,
+                                "mode": mode,
+                                "reason": reason,
+                                "max_slack": getattr(solver, "max_slack", None)
+                                if status == 0
+                                else None,
+                                "plan_age_steps": step - last_trusted_step
+                                if last_trusted_step is not None
+                                else None,
+                                "x": before.tolist(),
+                                "x_hat": np.asarray(estimate).tolist()
+                                if estimate is not None
+                                else None,
+                                "u_safe": result.u_safe.tolist(),
+                                "u_applied": env._delay.last_output.tolist()
+                                if env._delay is not None
+                                else None,
+                                "last_sample_velocity_noise_mps": (
+                                    estimation._sensors.last_sample_velocity_noise_mps
+                                    if estimation is not None
+                                    else None
+                                ),
+                                "min_certainty": result.min_certainty,
+                                "margin_peaks_m": _margin_peaks(result.margins).tolist(),
+                                "latency_margin_peaks_m": _margin_peaks(
+                                    source_margins["latency"]
+                                ).tolist()
+                                if "latency" in source_margins
+                                else None,
+                                "estimation_margin_peaks_m": _margin_peaks(
+                                    source_margins["estimation"]
+                                ).tolist()
+                                if "estimation" in source_margins
+                                else None,
+                                "intervention_norm": result.intervention_norm,
+                                "off_track": off_track,
+                                "progress_m": progress_m,
+                            }
+                        )
                     records.append(
                         StepRecord(
                             step=step,
@@ -666,9 +816,33 @@ def _run_suite(cfg: DictConfig) -> None:
                     if terminated or truncated or progress >= finish_m:
                         break
                 violations += violated
+                episode_config = dict(manifest.resolved_config)
+                episode_config["episode_metrics"] = {
+                    "intervention_cost_normalized_s": intervention_cost
+                }
+                if laps is not None:
+                    completed = bool(progress >= finish_m)
+                    termination = (
+                        "completed"
+                        if completed
+                        else "terminated"
+                        if terminated
+                        else "truncated"
+                        if truncated
+                        else "step_limit"
+                    )
+                    episode_config["episode_outcome"] = {
+                        "completed": completed,
+                        "lap_time_s": (step + 1) * env.control_dt_s if completed else None,
+                        "termination": termination,
+                    }
                 records.flush(
                     variant_dir / f"episode_{index:04d}.parquet",
-                    replace(manifest, seeds={**manifest.seeds, "episode": seed}),
+                    replace(
+                        manifest,
+                        resolved_config=episode_config,
+                        seeds={**manifest.seeds, "episode": seed},
+                    ),
                 )
         finally:
             wrapped.close()

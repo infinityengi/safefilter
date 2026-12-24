@@ -85,6 +85,17 @@ def test_safe_first_action_passes_through(
         np.testing.assert_allclose(result.predicted_states[1, 3:], expected[3:], atol=2e-6, rtol=0)
 
 
+@pytest.mark.parametrize(("speed", "force"), [(4.0, -3500.0), (-1.0, 3000.0)])
+def test_oracle_stop_uses_straight_braking_inside_the_input_box(racing, speed, force):
+    track, _, _, oracle = racing
+    state = np.array([*track.frenet_to_cartesian(3, 0.1, 0.2), speed, 0.0, 0.0, 0.0])
+    info = _info(track, state, PlantParams())
+    oracle.reset(info)
+    result = oracle.filter(info, np.array([np.nan, 0.0]))
+    assert result.mode is FilterMode.STOP
+    np.testing.assert_array_equal(result.u_safe, [force, 0.0])
+
+
 def test_in_box_but_terminal_infeasible_demand_is_projected(
     racing: tuple[Track, TrackCorridor, LowSpeedTerminalSet, OracleMpc],
 ) -> None:

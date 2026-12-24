@@ -41,6 +41,146 @@ def _run(run_dir: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def test_hard_infeasibility_uses_only_logged_steps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
+    from benchmarks.stats import compare
+
+    variant = tmp_path / "B2_nominal_psf"
+    variant.mkdir()
+    (variant / "manifest.json").write_text(json.dumps({"seeds": {"episodes": [42, 43]}}))
+    (variant / "episode_0000.manifest.json").write_text(json.dumps({"seeds": {"episode": 42}}))
+    pq.write_table(
+        pa.table(
+            {
+                "off_track": [False] * 5,
+                "progress_m": [1.0] * 5,
+                "intervened": [False] * 5,
+                "solve_time_s": [0.001] * 5,
+                "solver_status": [0, 0, 4, 2, 9],
+            }
+        ),
+        variant / "episode_0000.parquet",
+    )
+
+    before = compare(tmp_path)["variants"][variant.name]
+    result = _run(tmp_path)
+    assert result.returncode == 0, result.stderr
+    summary = json.loads((tmp_path / "summary.json").read_text())["variants"][0]
+    after = compare(tmp_path)["variants"][variant.name]
+
+    for row in (before, summary, after):
+        assert row["solver_status_steps"] == 5
+        assert row["hard_infeasible_steps"] == 2
+        assert row["hard_infeasible_rate"] == pytest.approx(2 / 5)
+        assert row["other_nonzero_status_steps"] == 1
+    assert before["missing_seeds"] == after["missing_seeds"] == [43]
+
+
+def test_compare_empty_summary_uses_planned_seeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
+    from benchmarks.stats import compare
+
+    reference = tmp_path / "B2_nominal_psf"
+    reference.mkdir()
+    (reference / "manifest.json").write_text(json.dumps({"seeds": {"episodes": [42, 43]}}))
+    before = compare(tmp_path)
+    (tmp_path / "summary.json").write_text(json.dumps({"episodes": []}))
+
+    after = compare(tmp_path)
+    assert after == before
+    assert after["variants"][reference.name]["missing_seeds"] == [42, 43]
+
+
+def test_completion_is_reported_without_treating_unknown_as_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
+    from benchmarks.stats import compare
+
+    folder = tmp_path / "B2_nominal_psf"
+    folder.mkdir()
+    (folder / "manifest.json").write_text(json.dumps({"seeds": {"episodes": [10, 20, 30, 40]}}))
+    for index, (seed, outcome) in enumerate(
+        [
+            (10, {"completed": True, "lap_time_s": 0.06, "termination": "completed"}),
+            (20, {"completed": False, "lap_time_s": None, "termination": "step_limit"}),
+            (30, None),
+        ]
+    ):
+        path = folder / f"episode_{index:04d}.parquet"
+        _write_episode(path, [False, False, False])
+        manifest = {"seeds": {"episode": seed}, "resolved_config": {}}
+        if outcome is not None:
+            manifest["resolved_config"]["episode_outcome"] = outcome
+        path.with_suffix(".manifest.json").write_text(json.dumps(manifest))
+
+    before = compare(tmp_path)
+    result = _run(tmp_path)
+    assert result.returncode == 0, result.stderr
+    after = compare(tmp_path)
+    assert before == after
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    assert [row["seed"] for row in summary["episodes"]] == [10, 20, 30]
+    variant = after["variants"]["B2_nominal_psf"]
+    assert variant["completed_episodes"] == 1
+    assert variant["completion_unknown_seeds"] == [30, 40]
+    assert variant["completion_rate"] is None
+    assert variant["completion_rate_lower_bound"] == pytest.approx(0.25)
+    assert variant["failed_seeds"] == [20, 40]
+    assert variant["termination_counts"] == {"completed": 1, "step_limit": 1}
+
+
+def test_compare_retains_sidecar_only_seed_after_summarizing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
+    from benchmarks.stats import compare
+
+    reference = tmp_path / "reference"
+    _write_episode(reference / "episode_0000.parquet", [False])
+    (reference / "episode_0000.manifest.json").write_text(json.dumps({"seeds": {"episode": 1}}))
+    interrupted = tmp_path / "interrupted"
+    interrupted.mkdir()
+    (interrupted / "episode_0000.manifest.json").write_text(
+        json.dumps({"seeds": {"episode": 2**64 - 1}})
+    )
+
+    before = compare(tmp_path, reference="reference")
+    result = _run(tmp_path)
+    assert result.returncode == 0, result.stderr
+    after = compare(tmp_path, reference="reference")
+    assert after == before
+    assert after["variants"]["reference"]["missing_seeds"] == [2**64 - 1]
+    assert after["variants"]["interrupted"]["observed_episodes"] == 0
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        {"completed": True, "lap_time_s": None, "termination": "completed"},
+        {"completed": False, "lap_time_s": 1.0, "termination": "step_limit"},
+        {"completed": False, "lap_time_s": None, "termination": "completed"},
+        {"completed": False, "lap_time_s": None, "termination": []},
+    ],
+)
+def test_invalid_recorded_outcomes_are_rejected(tmp_path: Path, outcome: dict) -> None:
+    path = tmp_path / "baseline" / "episode_0000.parquet"
+    _write_episode(path, [False])
+    path.with_suffix(".manifest.json").write_text(
+        json.dumps({"resolved_config": {"episode_outcome": outcome}})
+    )
+    result = _run(tmp_path)
+    assert result.returncode != 0
+    assert "invalid episode_outcome" in result.stderr
+
+
 def test_summary_counts_episodes_and_matches_exact_intervals(tmp_path: Path) -> None:
     by_variant = {
         "clean": [[False], [False, False]],

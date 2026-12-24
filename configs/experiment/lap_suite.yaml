@@ -1,0 +1,17 @@
+# Predeclared timeout at 20 ms per driver step; nonfinishers count.
+# The owner runs this suite on CLAIX (see E2 in the execution plan).
+defaults:
+  - final
+  - _self_
+
+name: lap_suite
+episodes: 100
+laps: 2
+core_suites: [spielberg, hockenheim]
+suites:
+  spielberg:
+    laps: ${experiment.laps}
+    max_steps: 56300
+  hockenheim:
+    laps: ${experiment.laps}
+    max_steps: 59700

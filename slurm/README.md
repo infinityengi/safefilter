@@ -57,3 +57,21 @@ The merge refuses unexpected, missing or duplicate episode seeds per variant bef
 publishing any merged run. It preserves the episode and timing Parquets and their original
 manifests, renumbered in seed-plan order as `<variant>/episode_NNNN.*` for downstream
 benchmark analysis. Keep the original blocks and use a new destination for each merge.
+
+## Historical archive recovery
+
+Before attempting a replay, transfer the original raw/merged episode and timing
+Parquets and manifests from the documented CLAIX backup, together with the job
+arguments (including overrides and block size), source revision and any dirty
+changes, lockfile, track CSVs, policy, ensemble, and environment audit. For
+ensemble evaluation also transfer the training manifest and original data splits.
+Keep these in a separate archive directory and verify the recorded checksums
+before using them. `RunManifest.capture` identifies the checkout and lockfile
+at capture time; a dirty flag does not recover the diff, and a track path does not
+identify the file contents. Never recapture missing manifests from the current
+checkout as a substitute.
+
+Replay using the original `seeds.episode` values plus paired passing controls.
+Episode filenames are indices, and the array and serial seed streams differ.
+If the originals are unavailable or the frozen baseline cannot be matched, stop
+the replay and leave all historical claims labeled as reported, not reproduced.
