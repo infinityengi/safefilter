@@ -96,7 +96,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked-owner`, `blocked-data`, `
 | E4 | 9 slides (`slides/`) | E3 | local | done | Beamer `latexmk -pdf`; `pdfinfo`: 9 pages; build log has no overfull boxes. Deck links the historical replay rather than embedding animation in the PDF. |
 | E5 | ≤ 90 s video | D8 | local | done | `bash scripts/make_video.sh`; `ffprobe`: 19.000 s, H.264, 960×540; decoded without errors and checked both evidence captions. |
 | E6 | Consistency pass + release-candidate checklist; phase E review | E1–E5 | local | done | Host: 400 passed, 143 skipped; Docker: 519 passed, 24 skipped, 6 known warnings (`runs/e6-verify-{host,docker}.log`); Jazzy colcon: 27 tests, 0 errors/failures/skips (`runs/e6-colcon.l9vELU`); strict Zensical: No issues found. Phase E review (`fa20065..04f8b16`): all five findings addressed (source revision, D3 denominator, injector timing, exact smoke command and non-overwriting reel rebuild). Revised PDFs: 3/9 pages, no overfull boxes; two-arm smoke: 2 episodes and 16 steps each, B2 0 solver failures; rerendered reel byte-identical. |
-| G1 | Ingest owner-returned CLAIX data; phase G review | O1 | local | blocked-owner | waits for O1 |
+| G1 | Ingest owner-returned CLAIX data; phase G review | O1 | local | done | Outer SHA-256 OK; 14,373/14,373 files OK. `benchmarks/claix_evidence.py` → `runs/g1-2026-12-24/`; results in `docs/results.md` §9. M7, M8 and most M12 targets missed (`M_full_quad` 5/100 Spielberg, 91/100 Hockenheim). PDFs 3/9 pages. Phase G review (from `77269bb`): two findings, both fixed (historical scope box; digest wording). `make verify-host`: 424 passed, 144 skipped; strict docs build: No issues found. Docker gate not rerun: no `src/` change. |
 
 ## Review focus (failure modes no single task test covers)
 
@@ -368,7 +368,7 @@ candidate. No push, tag, publication or milestone sign-off is implied.
 ## Phase G — after the owner returns CLAIX data
 
 ### G1: Ingest
-- [ ] Verify checksums of `runs/_archive/claix-<date>/`; reconcile manifests (source SHA, seeds, track
+- [x] Verify checksums of `runs/_archive/claix-<date>/`; reconcile manifests (source SHA, seeds, track
       hashes, overrides, policy/weights digests) per RELEASE_PLAN Phase 0. Rebuild tables with
       `benchmarks/summarize_runs.py` + `stats.compare`; regenerate figures; update `docs/results.md`,
       report and slides. Phase G review. Commit.
@@ -377,7 +377,7 @@ candidate. No push, tag, publication or milestone sign-off is implied.
 
 | ID | Item | Unblocks |
 |---|---|---|
-| O1 | Run `slurm/RUNBOOK.md` on CLAIX; copy results to `runs/_archive/claix-<date>/` | G1 |
+| O1 | **Done 2026-12-24.** Run `slurm/RUNBOOK.md` on CLAIX; copy results to `runs/_archive/claix-<date>/` | G1 |
 | O2 | Approve push; run docs workflow on main; check site root + results page return HTTP 200 | M10 |
 | O3 | Colab "Run All" on the notebook; record link | M10 |
 | O4 | Qualified controls review of STOP/TERMINAL/BACKUP_TAIL behaviour | M7/M11 claims |

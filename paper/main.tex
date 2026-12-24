@@ -13,11 +13,13 @@
 SafeFilter is a supervisory layer that can replace commands from an existing
 policy or planner without retraining it. We separate two questions: does
 filtering improve on bypass, and do uncertainty-aware margins improve on a
-nominal predictive filter? Historical racing tables suggest an advantage over
-bypass, but not a consistent advantage over the nominal filter. In the local
-Gazebo matrix, neither filtered nor unfiltered modes showed a measured
-collision, and one filtered mode missed its update-rate target. The two
-evidence sets have different provenance and do not support real-world claims.
+nominal predictive filter? Over two simulated laps, the full filter left the
+track in 5 of 100 episodes on Spielberg, against 100 without a filter and 7
+with the nominal filter. On Hockenheim, a circuit not used for development, it
+left the track in 91 of 100. The margins showed no significant benefit over the
+nominal filter on either track, and most project targets were missed. In local
+Gazebo trials, neither filtered nor unfiltered modes showed a measured
+collision. These simulation results do not support real-world claims.
 \end{abstract}
 
 \section{Deployment gap and related work}
@@ -126,44 +128,56 @@ filter, writes step logs.
 \end{figure*}
 
 \section{Evidence}
-\subsection{Historical racing benchmark, not reverified}
-The reported CLAIX tables compare bypass (B0), nominal PSF (B2), and
-quadrature tightening (Full) with shared seeds. They record fixed-duration
-progress, not lap times. Table~\ref{tab:racing} lists violating episodes,
-not independent time samples. The original source and artifacts have not
-been reconciled with this checkout~\cite[Secs.~1, 3]{results}.
+\subsection{Two-lap racing benchmark}
+We compare bypass (B0), the nominal PSF (B2), quadrature tightening (Full)
+and an oracle MPC that knows the exact plant and has no delay (B4). Each
+variant ran the same 100 seeds per track, with randomized friction, sensor
+noise and actuation delay. Episode manifests record a clean source tree, and
+all returned files matched their checksums~\cite[Sec.~9]{results}.
 
 \begin{table}[ht]
- \caption{Historical episode violations~\cite[Secs.~3.2--3.4]{results}.}
+ \caption{Two-lap episodes, 100 per cell~\cite[Sec.~9.2]{results}.}
  \centering
  \label{tab:racing}
- \begin{tabular}{lrrr}
+ \begin{tabular}{lrrrr}
  \toprule
- Suite & B0 & B2 & Full \\
+ & B0 & B2 & Full & B4 \\
  \midrule
- Spielberg & 50/50 & 1/50 & 1/50 \\
- Hockenheim & 50/50 & 0/50 & 0/50 \\
- Wet hairpin + GNSS outage & 30/30 & 5/30 & 6/30 \\
+ Spielberg: violating & 100 & 7 & 5 & 0 \\
+ Spielberg: finished & 15 & 81 & 82 & 100 \\
+ Hockenheim: violating & 100 & 88 & 91 & 0 \\
+ Hockenheim: finished & 4 & 12 & 3 & 88 \\
  \bottomrule
  \end{tabular}
 \end{table}
 
 \begin{figure}[ht]
  \centering
- \includegraphics[width=\columnwidth]{violations_vs_interventions_spielberg.pdf}
- \caption{Historical Spielberg violation and intervention trade-off;
- not a lap-time Pareto plot~\cite[Secs.~3.2, 7]{results}.}
+ \includegraphics[width=\columnwidth]{first_violations.pdf}
+ \caption{Share of episodes with a violation over simulated time. The dashed
+ line marks the 300\,s limit of earlier runs~\cite[Sec.~9.2]{results}.}
 \end{figure}
 
-In the reported Spielberg table, quadrature and nominal PSF each had one
-violating episode, on different seeds. Full-call p99 was 33.43\,ms for
-quadrature versus 21.58\,ms for nominal; their solve-only p99 values were
-21.66 and 21.53\,ms, respectively~\cite[Sec.~3.2]{results}. In the compound
-shock suite, Minkowski tightening had 2/30 violations, but neither full
-configuration established superiority over nominal in the adjusted paired
-tests~\cite[Sec.~3.4]{results}. The uncalibrated variant's zero shock
-violations co-occurred with 0.065\,m/s mean progress and 98.4\% STOP ticks;
-low violations alone do not establish usefulness.
+On Spielberg the 95\% interval for Full is 1.6--11.3\%. Two seeds failed only
+with Full and four only with B2 (exact McNemar $p=0.69$), so the margins are
+not shown to help. Full-call p99 was 33.1\,ms for Full and 22.3\,ms for B2.
+The solver reported hard infeasibility in 17.7\% of Full steps on Spielberg
+and 61.9\% on Hockenheim, against a target below 0.5\%.
+
+On Hockenheim, 65 of the 91 Full failures begin between 3.6 and 3.8\,km along
+the 4.6\,km lap, and B2 fails in the same place. Earlier 300\,s runs reported
+0/50 violations there because they ended near 2.7\,km. B4 had no violation, so
+the section can be driven in this simulator. The cause is not established.
+
+\subsection{Robustness and shock tests}
+With a Pure Pursuit proposer on Spielberg, Full violated in 3 of 368 episodes
+(0.82\%, 95\% interval 0.17--2.36\%); the target was
+zero~\cite[Sec.~9.3]{results}. In the wet-hairpin and GNSS-outage suite, a
+certainty threshold of 0.9 was chosen on development seeds and tested once on
+30 held-out pairs. The residual-aware filter had 0 violations against 3 for B2
+($p=0.25$), but it was in STOP for 99.6\% of steps and averaged
+0.05\,m/s~\cite[Sec.~9.4]{results}. Low violations alone do not establish
+usefulness.
 
 \begin{figure}[ht]
  \centering
@@ -217,8 +231,12 @@ These are not actuator response times. Zero measured overlaps in both arms
 leaves the incremental collision effect undetermined.
 
 \section{Failure analysis and limitations}
-The historical provenance gap prevents attributing the reported numbers to
-current code. The ensemble diagnostic reports joint coverage of 0.952 but
+The main limitation is transfer: the filter fails on most Hockenheim episodes.
+Replays of 14 earlier failures all failed again. In 12 of them the filter was
+in a fallback mode when the car left the track, and in the other two it had
+left one at most 0.14\,s earlier~\cite[Sec.~9.5]{results}. The ensemble, timing
+and calibration figures come from historical runs whose full data has not been
+verified. The ensemble diagnostic reports joint coverage of 0.952 but
 misses the marginal gate; mean certainty rose on wet data instead of
 falling~\cite[Sec.~2]{results}. The archive also reports standstill reverse
 creep before the D43 brake correction~\cite[Sec.~4]{results}. These results
@@ -237,9 +255,9 @@ make bench ARGS="benchmarks/run_mc.py \
   experiment=final_smoke \
   experiment.variants=$variants"
 \end{verbatim}
-This exercises the current pipeline, not the historical racing claim. The
-execution ledger links the local smoke and Gazebo sweep receipts. The CLAIX
-runbook describes recovery and verification of historical inputs.
+This exercises the pipeline, not the two-lap result. The CLAIX runbook
+describes the full runs, and \texttt{benchmarks/claix\_evidence.py} rebuilds
+the tables from the returned data.
 
 \begin{thebibliography}{00}
 \bibitem{psf} K. P. Wabersich and M. N. Zeilinger, ``A predictive safety
@@ -252,6 +270,6 @@ disturbances,'' \emph{Automatica}, 2005.
 applications,'' \emph{European Control Conference}, 2019.
 \bibitem{delay} D. Kalaria, Q. Lin, and J. M. Dolan, arXiv:2109.07101.
 \bibitem{results} SafeFilter, ``Benchmark results,'' repository
-\href{https://github.com/infinityengi/safefilter/blob/e095934b7dcefb91a11f22a69f6a7286103ebadd/docs/results.md}{\texttt{docs/results.md} at \texttt{e095934}}.
+\href{https://github.com/infinityengi/safefilter/blob/cb4f437b1f2df7c62497f0d26c35b8b64543bb94/docs/results.md}{\texttt{docs/results.md} at \texttt{cb4f437}}.
 \end{thebibliography}
 \end{document}
