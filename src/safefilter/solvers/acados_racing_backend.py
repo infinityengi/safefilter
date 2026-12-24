@@ -1,5 +1,6 @@
 """Code-generated, stage-parametric Frenet racing PSF."""
 
+from collections.abc import Callable
 from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
@@ -13,6 +14,18 @@ from safefilter.models import FrenetBicycle
 from safefilter.models.kinematic_bicycle import _rk4
 from safefilter.solvers.acados_backend import AcadosSolverBackend
 from safefilter.types import FloatArray, ReasonCode, SolverBackend
+
+
+def _ramped_rk4(
+    rhs: Callable[[ca.SX, ca.SX], ca.SX], x: ca.SX, begin: ca.SX, end: ca.SX, dt: ca.SX
+) -> ca.SX:
+    """Take one RK4 step while the input moves linearly from ``begin`` to ``end``."""
+    middle = (begin + end) / 2
+    k1 = rhs(x, begin)
+    k2 = rhs(x + dt / 2 * k1, middle)
+    k3 = rhs(x + dt / 2 * k2, middle)
+    k4 = rhs(x + dt * k3, end)
+    return x + dt / 6 * (k1 + 2 * k2 + 2 * k3 + k4)
 
 
 class AcadosRacingBackend(SolverBackend):
@@ -30,6 +43,10 @@ class AcadosRacingBackend(SolverBackend):
     With a steady-cornering terminal set, a cold start follows the terminal controller's
     closed-loop rollout and the terminal cost carries a proximal term, so the ellipsoid
     is reached from outside (see ``_bind_terminal_guess`` and D30).
+
+    With ``config.steer_rate_max``, the planned steer is the wheel angle at the end of
+    each stage. It ramps from ``wheel_angle`` (set before each solve) and is limited to
+    the steering rate. Otherwise ``wheel_angle`` is None and the wheels turn instantly.
     """
 
     margin_count = 2
@@ -73,6 +90,9 @@ class AcadosRacingBackend(SolverBackend):
         self._terminal_lo = np.array([-envelope.n_max_m, -envelope.heading_max_rad, 0.0])
         self._terminal_hi = np.array([envelope.n_max_m, envelope.heading_max_rad, envelope.v_t_mps])
         self._half_width = corridor.vehicle_width_m / 2
+        self.steer_limits = (float(u_lower[1]), float(u_upper[1]))
+        rate = config.steer_rate_max
+        self.wheel_angle: float | None = None if rate is None else 0.0
         self._speed_cap: float | None = config.soft_speed_cap_mps
         N = config.horizon
         self._states = np.empty((N + 1, model.n_x))
@@ -85,6 +105,10 @@ class AcadosRacingBackend(SolverBackend):
         self._p = np.zeros((N + 1, 4))
         self._p[:-1, 3] = config.time_steps
         self._chart = np.empty(N)
+        self._rollout_p = self._p[:-1]
+        if rate is not None:
+            self._rollout_p = np.empty((N, 5))
+            self._max_turn = rate * config.time_steps / self._scale[1]
         self._augmented = np.zeros(model.n_x + model.n_u)
 
         ocp, native = AcadosOcp(), AcadosModel()
@@ -100,14 +124,20 @@ class AcadosRacingBackend(SolverBackend):
             metrics.append(1 - state[1] * k)
             return rhs(state, control * self._scale, k)
 
-        next_x = _rk4(chart_rhs, x, v, dt)
+        wheel = ca.SX.sym("wheel")
+        if rate is None:
+            next_x = _rk4(chart_rhs, x, v, dt)
+            step_p = p
+        else:
+            next_x = _ramped_rk4(chart_rhs, x, ca.vertcat(v[0], wheel), v, dt)
+            step_p = ca.vertcat(p, wheel)
         chart = ca.vertcat(*metrics)
-        step = ca.Function("step", [x, v, p], [next_x, ca.mmin(chart)])
+        step = ca.Function("step", [x, v, step_p], [next_x, ca.mmin(chart)])
         # Bind the nonlinear rollout once. Stage-major rows match CasADi's
         # column-major (state, stage) layout without packing in the control loop.
         rollout = step.mapaccum(N)
         self._buffer, self._rollout = rollout.buffer()
-        for i, a in enumerate((self._states[0], self._scaled, self._p[:-1])):
+        for i, a in enumerate((self._states[0], self._scaled, self._rollout_p)):
             self._buffer.set_arg(i, a.data)  # type: ignore[call-arg]
         self._buffer.set_res(0, self._states[1:].data)  # type: ignore[call-arg]
         self._buffer.set_res(1, self._chart.data)  # type: ignore[call-arg]
@@ -116,6 +146,9 @@ class AcadosRacingBackend(SolverBackend):
         else:
             self._bind_low_speed_guess(rhs, N, config.time_steps)
 
+        if rate is not None:
+            # The previous-input state holds the wheel angle at the start of the stage.
+            next_x, chart = ca.substitute([next_x, chart], [wheel], [prev[1]])
         native.x, native.u, native.p = ca.vertcat(x, prev), v, p
         native.disc_dyn_expr = ca.vertcat(next_x, v)
         native.cost_y_expr_0 = ca.vertcat(v, x)
@@ -131,6 +164,9 @@ class AcadosRacingBackend(SolverBackend):
         cx, cw, h = corridor.casadi_constraint()
         faces = ca.Function("faces", [cx, cw], [h])(x, widths)
         native.con_h_expr_0 = native.con_h_expr = ca.vertcat(faces, chart)
+        if rate is not None:
+            turn = (v[1] - prev[1]) * self._scale[1] / (rate * dt)
+            native.con_h_expr_0 = native.con_h_expr = ca.vertcat(faces, chart, turn)
         native.con_h_expr_e = ca.vertcat(faces, metrics[0])
         if self._corner is not None:
             native.con_h_expr_e = ca.vertcat(native.con_h_expr_e, self._corner.residual(x, k))
@@ -170,16 +206,24 @@ class AcadosRacingBackend(SolverBackend):
         bounds.lbx_e, bounds.ubx_e = self._terminal_lo, self._terminal_hi
         for suffix, n_chart in (("_0", 4), ("", 4), ("_e", 1)):
             n_corner = int(suffix == "_e" and self._corner is not None)
+            turn_limit = [1.0 + 1e-6] * int(suffix != "_e" and rate is not None)
             has_speed_slack = suffix == "" and self._speed_cap is not None
             setattr(
                 bounds,
                 f"lh{suffix}",
-                np.array([-ACADOS_INFTY] * 2 + [1e-8] * n_chart + [-ACADOS_INFTY] * n_corner),
+                np.array(
+                    [-ACADOS_INFTY] * 2
+                    + [1e-8] * n_chart
+                    + [-ACADOS_INFTY] * n_corner
+                    + [-t for t in turn_limit]
+                ),
             )
             setattr(
                 bounds,
                 f"uh{suffix}",
-                np.array([0.0] * 2 + [ACADOS_INFTY] * n_chart + [0.0] * n_corner),
+                np.array(
+                    [0.0] * 2 + [ACADOS_INFTY] * n_chart + [0.0] * n_corner + turn_limit,
+                ),
             )
             setattr(bounds, f"idxsh{suffix}", np.arange(2))
             for name in ("zl", "zu"):
@@ -271,12 +315,25 @@ class AcadosRacingBackend(SolverBackend):
         u = ca.fmax(ca.fmin(ca.vertcat(force, steer) / self._scale, self._hi), self._lo)
         self._compile_guess(rhs, horizon, steps, x, k, k_end, u)
 
+    @property
+    def _start_angle(self) -> float:
+        return 0.0 if self.wheel_angle is None else self.wheel_angle / float(self._scale[1])
+
+    def _limit_turn(self) -> None:
+        """Move guessed wheel angles onto those the steering can reach."""
+        if self.wheel_angle is None:
+            return
+        angle = self._start_angle
+        for i, turn in enumerate(self._max_turn):
+            angle = min(max(self._scaled[i, 1], angle - turn), angle + turn)
+            self._scaled[i, 1] = angle
+
     def _load_solver(self, x0: FloatArray) -> None:
         solver = self._solver
         solver.set_flat("p", self._p.ravel())
         solver.cost_set(0, "yref", self._target)
         self._augmented[:6] = x0
-        self._augmented[6:] = 0
+        self._augmented[6:] = 0, self._start_angle
         solver.set(0, "lbx", self._augmented)
         solver.set(0, "ubx", self._augmented)
         for i, v in enumerate(self._scaled):
@@ -415,6 +472,7 @@ class AcadosRacingBackend(SolverBackend):
         to holding the initial state, moved to the centerline at nodes whose chart
         excludes it. Every guess therefore gives a finite linearization.
         """
+        self._limit_turn()
         admissible = self._evaluate()
         first_step = self._chart[0] >= 1e-8 and np.isfinite(self._states[1]).all()
         pinnable = bool(first_step) and self._inside(0) and self._inside(1)
@@ -422,6 +480,7 @@ class AcadosRacingBackend(SolverBackend):
             pinnable = pinnable and self._terminal_ok()
         if not admissible:
             self._scaled[1:] = self._neutral
+            self._limit_turn()
             if not self._evaluate():
                 self._states[1:] = self._states[0]
                 np.multiply(self._p[1:, 0], -self._states[0, 1], out=self._chart)
@@ -453,6 +512,10 @@ class AcadosRacingBackend(SolverBackend):
 
     def _evaluate(self) -> bool:
         """Roll the inputs out; measure slacks only for a finite rollout inside the chart."""
+        if self.wheel_angle is not None:
+            self._rollout_p[:, :4] = self._p[:-1]
+            self._rollout_p[0, 4] = self._start_angle
+            self._rollout_p[1:, 4] = self._scaled[:-1, 1]
         self._rollout()
         if not np.isfinite(self._states).all() or not np.isfinite(self._chart).all():
             return False

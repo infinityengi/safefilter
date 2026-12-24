@@ -25,6 +25,10 @@ class FilterConfig:
     ``horizon - n_fine`` steps of ``dt_coarse`` (non-uniform shooting grid).
     Set ``n_fine == horizon`` for a uniform grid. With ``max_estimate_age_s=None``,
     measurements expire after one control interval (the first shooting step).
+
+    Set ``steer_lag_s`` and ``steer_rate_max`` (rad/s) together to plan the wheel
+    angle a lagging, rate-limited steering actuator can reach. By default the
+    prediction model turns the wheels instantly.
     """
 
     horizon: int = 30
@@ -46,6 +50,8 @@ class FilterConfig:
     certainty_min: float | None = None  # If unset, use the existing certainty_threshold.
     low_certainty_steps: int = 1
     soft_speed_cap_mps: float | None = None
+    steer_lag_s: float | None = None
+    steer_rate_max: float | None = None
 
     def __post_init__(self) -> None:
         """Validate ranges; raise ``ValueError`` on inconsistent settings."""
@@ -79,6 +85,11 @@ class FilterConfig:
             np.isfinite(self.soft_speed_cap_mps) and self.soft_speed_cap_mps > 0
         ):
             raise ValueError("soft_speed_cap_mps must be finite and positive")
+        steering = (self.steer_lag_s, self.steer_rate_max)
+        if steering != (None, None) and not all(
+            v is not None and np.isfinite(v) and v > 0 for v in steering
+        ):
+            raise ValueError("steer_lag_s and steer_rate_max must both be finite and positive")
 
     @property
     def time_steps(self) -> FloatArray:

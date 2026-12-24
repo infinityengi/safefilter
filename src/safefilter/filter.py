@@ -10,6 +10,7 @@ import numpy as np
 
 from safefilter.backup import BackupSupervisor
 from safefilter.config import FilterConfig
+from safefilter.models.steering import SteeringActuator
 from safefilter.tightening import (
     ConstantSchedule,
     CovarianceTube,
@@ -72,6 +73,11 @@ class SafetyFilter:
         self._emergency_stop = emergency_stop
         self.tightening = tuple(tightening)
         self.config = config if config is not None else FilterConfig()
+        self._steering: SteeringActuator | None = None
+        if self.config.steer_lag_s is not None and self.config.steer_rate_max is not None:
+            if getattr(solver, "wheel_angle", None) is None:
+                raise ValueError("solver does not model steering lag")
+            self._steering = SteeringActuator(self.config.steer_lag_s, self.config.steer_rate_max)
         N, nx, nu = self.config.horizon, model.n_x, model.n_u
         self._max_age_s = (
             self.config.time_steps[0]
@@ -149,10 +155,32 @@ class SafetyFilter:
         self._emergency_estimate_available = True
         self._have_plan = False
         self._next = self.config.horizon
+        if self._steering is not None:
+            self._steering.angle = 0.0
         self._supervisor = self._new_supervisor()
         reset_warm_start = getattr(self.solver, "reset_warm_start", None)
         if reset_warm_start is not None:
             reset_warm_start()
+
+    def _reachable(self, u_plan: FloatArray) -> FloatArray:
+        """Replace the proposed steering command by the wheel angle it reaches in one step."""
+        assert self._steering is not None
+        self.solver.wheel_angle = self._steering.angle  # type: ignore[attr-defined]
+        lower, upper = self.solver.steer_limits  # type: ignore[attr-defined]
+        command = min(max(float(u_plan[1]), lower), upper)
+        return np.array([u_plan[0], self._steering.predict(command, self.config.time_steps[0])])
+
+    def _steering_command(
+        self, planned: FloatArray, u_plan: FloatArray, proposal: FloatArray
+    ) -> FloatArray:
+        """Convert a planned wheel angle to a command, keeping an accepted proposal unchanged."""
+        assert self._steering is not None
+        lower, upper = self.solver.steer_limits  # type: ignore[attr-defined]
+        if abs(planned[1] - proposal[1]) <= 1e-6:
+            command = float(u_plan[1])
+        else:
+            command = self._steering.command_for(float(planned[1]), self.config.time_steps[0])
+        return np.array([planned[0], min(max(command, lower), upper)])
 
     def _shift_plan(self, x: FloatArray, u: FloatArray) -> None:
         if not self._have_plan:
@@ -263,6 +291,10 @@ class SafetyFilter:
         Enabled modules use the unconsumed trusted plan, repeating its final node
         and input at the tail. Before the first plan, repeat the estimate and proposal.
         Predictions and computed margins borrow storage; copy them if retained.
+
+        With a steering-lag model, the plan holds wheel angles. The filter estimates the
+        current angle from the commands it issued, one per first shooting step, starting
+        from straight wheels at reset. ``u_plan`` and ``u_safe`` remain steering commands.
         """
         return self._filter_tick(x_hat, u_plan, t_meas, P_est, context, measured=x_hat)
 
@@ -289,6 +321,9 @@ class SafetyFilter:
             and bool(np.isfinite(measured).all())
             and (P_est is None or bool(np.isfinite(P_est).all()))
         )
+        proposal = u_plan
+        if self._steering is not None and finite_u:
+            proposal = self._reachable(u_plan)
         invalid = not (
             estimate_valid and finite_u and (measured is x_hat or bool(np.isfinite(x_hat).all()))
         )
@@ -310,12 +345,12 @@ class SafetyFilter:
         states, inputs = self._no_prediction, self._plan
         certainty = 1.0
         if not (invalid or stale) and (self._modules or self._gate_only):
-            self._shift_plan(x_hat, u_plan)
+            self._shift_plan(x_hat, proposal)
             margins, certainty = self._tighten(margins, params, P_est, context)
             invalid |= not isfinite(certainty)
         if not (invalid or stale):
             before_solve = monotonic()
-            status, states, inputs = self.solver.solve(x_hat, u_plan, margins, params)
+            status, states, inputs = self.solver.solve(x_hat, proposal, margins, params)
             solve_time_s = float(getattr(self.solver, "solve_time_s", monotonic() - before_solve))
             if status == 0:
                 max_slack = float(getattr(self.solver, "max_slack", 0.0))
@@ -363,6 +398,10 @@ class SafetyFilter:
                 action = self.backup(self._last_x)
             if action.shape != (self.model.n_u,) or not np.isfinite(action).all():
                 raise ValueError("backup action must be a finite vector matching the model input")
+        if self._steering is not None:
+            if mode in (FilterMode.NOMINAL, FilterMode.BACKUP_TAIL):
+                action = self._steering_command(action, u_plan, proposal)
+            self._steering.advance(float(action[1]), self.config.time_steps[0])
 
         norm = float(np.linalg.norm(action - u_plan)) if finite_u else float("inf")
         return FilterResult(

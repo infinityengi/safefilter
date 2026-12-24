@@ -1,0 +1,190 @@
+"""Optional steering-lag model: actuator, configuration and filter conversion."""
+
+from time import monotonic
+
+import numpy as np
+import pytest
+from tests.unit.test_ensemble_tube import LinearCar
+
+from safefilter import FilterConfig, FilterMode, SafetyFilter
+from safefilter.models import SteeringActuator
+from safefilter.sim.plant import RacingPlant
+
+LAG_S, RATE = 0.05, 0.6
+DT = 0.02
+
+
+def plant_wheel(angle: float, command: float, ticks: int = 1) -> float:
+    """Drive the simulated car's own steering for whole control ticks."""
+    plant = RacingPlant()
+    state = np.array([0.0, 0.0, 0.0, 8.0, 0.0, 0.0, angle])
+    for _ in range(10 * ticks):
+        state = plant.step(state, np.array([0.0, command]))
+    return float(state[6])
+
+
+@pytest.mark.parametrize(
+    ("angle", "command"), [(0.0, 0.01), (0.1, 0.45), (0.2, -0.45), (0.1, 0.135), (0.3, 0.3)]
+)
+def test_actuator_prediction_matches_the_plant(angle: float, command: float) -> None:
+    actuator = SteeringActuator(LAG_S, RATE)
+    actuator.angle = angle
+    assert actuator.predict(command, DT) == pytest.approx(plant_wheel(angle, command), abs=1e-4)
+    assert actuator.angle == angle  # predicting does not move the wheels
+    actuator.advance(command, DT)
+    assert actuator.angle == pytest.approx(plant_wheel(angle, command), abs=1e-4)
+
+
+@pytest.mark.parametrize("change", [-0.0119, -0.004, 0.0, 0.002, 0.0119])
+def test_command_reaches_a_reachable_angle_on_the_plant(change: float) -> None:
+    actuator = SteeringActuator(LAG_S, RATE)
+    actuator.angle = 0.1
+    command = actuator.command_for(0.1 + change, DT)
+    assert plant_wheel(0.1, command) == pytest.approx(0.1 + change, abs=1e-4)
+
+
+@pytest.mark.parametrize("sign", [-1.0, 1.0])
+def test_unreachable_angle_turns_the_wheels_at_the_rate_limit(sign: float) -> None:
+    actuator = SteeringActuator(LAG_S, RATE)
+    command = actuator.command_for(sign * 0.3, DT)
+    assert plant_wheel(0.0, command) == pytest.approx(sign * RATE * DT, abs=1e-6)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"steer_lag_s": 0.05},
+        {"steer_rate_max": 0.6},
+        {"steer_lag_s": 0.0, "steer_rate_max": 0.6},
+        {"steer_lag_s": 0.05, "steer_rate_max": -1.0},
+        {"steer_lag_s": float("nan"), "steer_rate_max": 0.6},
+        {"steer_lag_s": 0.05, "steer_rate_max": float("inf")},
+    ],
+)
+def test_config_needs_two_positive_steering_values(options: dict[str, float]) -> None:
+    with pytest.raises(ValueError, match="steer_lag_s and steer_rate_max must"):
+        FilterConfig(**options)  # type: ignore[arg-type]
+
+
+class WheelBackend:
+    """Return a chosen plan, recording what the filter asked for."""
+
+    margin_count = 2
+    solve_time_s = 0.001
+    steer_limits = (-0.45, 0.45)
+
+    def __init__(self, horizon: int) -> None:
+        self.wheel_angle = 0.0
+        self.states = np.zeros((horizon + 1, 6))
+        self.inputs = np.zeros((horizon, 2))
+        self.first: float | None = None
+        self.status = 0
+
+    def solve(self, x0, u_plan, margins, params):  # type: ignore[no-untyped-def]
+        self.seen_angle, self.seen_plan = self.wheel_angle, u_plan.copy()
+        self.states[0] = x0
+        self.inputs[0] = u_plan
+        if self.first is not None:
+            self.inputs[0, 1] = self.first
+        return self.status, self.states, self.inputs
+
+
+def lag_filter() -> tuple[SafetyFilter, WheelBackend]:
+    config = FilterConfig(
+        horizon=3, n_fine=3, max_estimate_age_s=1, steer_lag_s=LAG_S, steer_rate_max=RATE
+    )
+    backend = WheelBackend(3)
+    return SafetyFilter(LinearCar(), backend, lambda x: np.zeros(2), (), config), backend
+
+
+def step(sf: SafetyFilter, steer: float):  # type: ignore[no-untyped-def]
+    return sf.filter(np.zeros(6), np.array([100.0, steer]), monotonic())
+
+
+def test_safe_driver_command_passes_through_unchanged() -> None:
+    sf, backend = lag_filter()
+    result = step(sf, 0.4)
+    assert backend.seen_plan[1] == pytest.approx(plant_wheel(0.0, 0.4), abs=1e-4)
+    np.testing.assert_array_equal(result.u_safe, [100.0, 0.4])
+    assert not result.intervened
+
+
+def test_wheel_angle_follows_the_issued_commands() -> None:
+    sf, backend = lag_filter()
+    for _ in range(4):
+        step(sf, 0.4)
+    assert backend.seen_angle == pytest.approx(plant_wheel(0.0, 0.4, ticks=3), abs=1e-4)
+
+
+def test_changed_plan_is_issued_as_the_command_that_reaches_it() -> None:
+    sf, backend = lag_filter()
+    backend.first = -0.005
+    result = step(sf, 0.4)
+    assert plant_wheel(0.0, result.u_safe[1]) == pytest.approx(-0.005, abs=1e-4)
+    assert result.intervened
+    assert result.intervention_norm == pytest.approx(0.4 - result.u_safe[1])
+
+
+def test_stored_plan_is_also_converted_to_commands() -> None:
+    sf, backend = lag_filter()
+    backend.inputs[1, 1] = 0.006
+    step(sf, 0.0)
+    backend.status = 2
+    result = step(sf, 0.4)
+    assert result.mode is FilterMode.BACKUP_TAIL
+    assert plant_wheel(0.0, result.u_safe[1]) == pytest.approx(0.006, abs=1e-4)
+
+
+def test_issued_commands_stay_inside_the_steering_limits() -> None:
+    sf, backend = lag_filter()
+    backend.first = 0.45
+    for _ in range(60):
+        result = step(sf, -0.45)
+        assert abs(result.u_safe[1]) <= 0.45
+    assert backend.seen_angle == pytest.approx(0.45, abs=0.005)
+
+
+def test_out_of_range_driver_command_is_clipped() -> None:
+    sf, _ = lag_filter()
+    result = step(sf, 0.8)
+    assert result.u_safe[1] == 0.45
+    assert result.intervened
+
+
+def test_terminal_commands_are_not_converted_but_move_the_wheels() -> None:
+    config = FilterConfig(
+        horizon=3, n_fine=3, max_estimate_age_s=1, steer_lag_s=LAG_S, steer_rate_max=RATE
+    )
+    backend = WheelBackend(3)
+    sf = SafetyFilter(LinearCar(), backend, lambda x: np.array([-5.0, 0.2]), (), config)
+    backend.status = 2
+    result = step(sf, 0.0)
+    assert result.mode is FilterMode.TERMINAL
+    np.testing.assert_array_equal(result.u_safe, [-5.0, 0.2])
+    step(sf, 0.0)
+    assert backend.seen_angle == pytest.approx(plant_wheel(0.0, 0.2), abs=1e-4)
+
+
+def test_nonfinite_driver_command_still_stops() -> None:
+    sf, _ = lag_filter()
+    result = step(sf, float("nan"))
+    assert result.mode is FilterMode.STOP
+    assert np.isfinite(result.u_safe).all()
+    assert step(sf, 0.0).solver_status == 0
+
+
+def test_reset_centres_the_wheels() -> None:
+    sf, backend = lag_filter()
+    step(sf, 0.4)
+    sf.reset(np.zeros(6))
+    step(sf, 0.4)
+    assert backend.seen_angle == 0.0
+
+
+def test_solver_without_a_wheel_model_is_rejected() -> None:
+    class Plain:
+        margin_count = 2
+
+    config = FilterConfig(horizon=3, n_fine=3, steer_lag_s=LAG_S, steer_rate_max=RATE)
+    with pytest.raises(ValueError, match="solver does not model steering lag"):
+        SafetyFilter(LinearCar(), Plain(), lambda x: np.zeros(2), (), config)  # type: ignore[arg-type]

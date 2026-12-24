@@ -171,6 +171,21 @@ nonzero statuses separately. Divide by steps with recorded solver status,
 not planned episodes or steps. Report missing seeds separately; if there
 are no recorded statuses, leave the rate unavailable rather than zero.
 
+**D46 (Optional steering-lag model, off by default).** The prediction model turns the
+wheels instantly, but the plant has a 0.05 s lag and a 0.6 rad/s limit. With
+`steer_lag_s` and `steer_rate_max` set, the racing OCP plans the wheel angle at the end
+of each stage, ramps to it and limits its rate. `SafetyFilter` estimates the current
+angle from its own commands and converts planned angles back to commands. No angle
+sensor is assumed, and the actuator delay is not included in the estimate. With the
+option off, 400 random solves were byte-identical to the previous source.
+
+Diagnosis, not benchmark evidence: nine failing Hockenheim episodes with already-used
+seeds, one corner (3,690–3,950 m), speed held equal. Departures without and with the
+option were 9/9 and 0/9 at 7.5 m/s. With it, 1/9 left at 9 m/s, and 0/9 left at 7.5 m/s
+for lag ×0.5 or ×2 and rate ×0.7 or ×1.5. The solver still failed on 54–70% of corner
+steps at 7.5 m/s, so the option reduces departures but does not fix solver failures. Keep
+it off in published configurations until it is evaluated on fresh seeds.
+
 ### D45 (proposed, owner decides): M6 coverage target
 
 The historical M6 results missed the 93.5–96.5% per-dimension gate:

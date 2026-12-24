@@ -195,7 +195,7 @@ over ensemble members in the control loop. Log acados `time_tot` every step.
 | | Prediction model (inside OCP) | Simulated plant (ground truth) |
 |---|---|---|
 | Tyres | Pacejka (CasADi) | **Fiala brush, combined slip, longitudinal load transfer** |
-| Steering | ideal (lag optional state) | first-order lag 0.05 s + 0.6 rad/s rate limit |
+| Steering | ideal; optional lag and rate limit (D46) | first-order lag 0.05 s + 0.6 rad/s rate limit |
 | Integration | RK4, acados ERK (4 stages, 2 steps) | RK4 at **500 Hz** (10 sub-steps per 50 Hz tick) |
 | Low speed | kinematic blend | logistic blend to kinematic below **1.2 m/s** |
 | Delay | compensated by buffer replay | FIFO command buffer + jitter |
