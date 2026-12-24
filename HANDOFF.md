@@ -1,22 +1,28 @@
 # SafeFilter handoff
-Updated: 2026-12-24 13:55 CET | HEAD: see git log | Tree: handoff-only
+Updated: 2026-12-24 15:50 CET | HEAD: see git log | Tree: handoff-only
 Plan: `docs/roadmap/EXECUTION_PLAN.md` (ledger is the state)
 
 ## Last session
-- Done: wrote owner instructions for the CLAIX return bundle; no ledger row changed.
-- Blocked: G1 waits for O1 (no CLAIX archive is local yet).
+- Received the CLAIX bundle, moved from `slurm/safefilter/` to `runs/_archive/`.
+  **Outer SHA-256 FAILED** (got `dced2452…`, expected `28f25bdf…`): the copy
+  stopped at byte 9830572032; the last 288565248 bytes are zeros.
+- Blocked: G1/O1 wait for that tail (or a full recopy). No ledger row changed.
 
 ## Next
-- Owner reports (unverified) that all merges, including C3 on both tracks, are
-  finished. Essentials ~9.5 GB; full archive ~33 GB, retained on CLAIX.
-- Expected bundle: `claix-essentials-2026-12-19.tar*` plus outer `.sha256`.
-  Verify the outer checksum, extract into new `runs/_archive/claix-2026-12-19/`,
-  then run `sha256sum -c SHA256SUMS.essentials` there. The full `SHA256SUMS`
-  also lists files left on CLAIX, so checking it reports those as missing.
-- The bundle should also hold the 17 historical C4 baselines (`c4_baselines/`);
-  without them, call C4 a diagnostic, not a reproduction.
-- Then start G1. Keep the omitted `results/`, `original/` and `logs/` listed as
-  not locally verified until the full archive arrives.
+- Owner supplies `claix-tail.bin` (exactly 288565248 bytes) in `runs/_archive/`.
+  Build a **new** tar from the first 9830572032 bytes + tail; its SHA-256 must be
+  `28f25bdfa862a82835f097085a101b9067582839d10f39a6f2e6d63a554f4f56`.
+  If not, the prefix is damaged too: ask for a full recopy.
+- Then extract to new `runs/_archive/claix-2026-12-19/`, run
+  `sha256sum -c SHA256SUMS.essentials` (expect 14,373 OK), start G1.
+- `runs/_archive/claix-2026-12-19.QUARANTINE/` is the unverified partial extract.
+  Missing: rest of Hockenheim B2, all of M8, replays, summaries, checksums.
+- Provisional dry run: `runs/g1-provisional-2026-12-24/` (`run.py`, JSON). It
+  matches the reported M7 held-out and Spielberg counts. Never cite it; rerun
+  on verified data. `summarize_runs.py`/`stats.py` CLIs write into the run
+  directory: call `stats.compare` or use a copy, so the archive stays unchanged.
+- Lap loss must be reported with completion: filtered variants look ~12% faster
+  than B4, but only on the 80-85/100 episodes they finish (B4: 100/100).
 
 ## Gates at HEAD
 - Full gates unchanged since E6 (ledger). Focused Docker regression
