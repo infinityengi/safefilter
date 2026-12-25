@@ -63,8 +63,8 @@ def test_planning_friction_reaches_the_solver_and_the_terminal_controller(monkey
     class StopError(Exception):
         pass
 
-    def capture(model, *_):
-        built["model"] = model
+    def capture(model, *args):
+        built["model"], built["config"] = model, args[-1]
         raise StopError
 
     brake = run_mc.CentrelineBrake
@@ -80,6 +80,9 @@ def test_planning_friction_reaches_the_solver_and_the_terminal_controller(monkey
     expected = DynamicBicycle(friction=0.65).derivative(x, u)
     np.testing.assert_allclose(built["model"].derivative(x, u)[3:], expected[3:])
     assert built["brake"].friction == 0.65
+    # Steering while braking in STOP is only safe with that grip limit.
+    assert built["config"].steer_in_stop
+    assert not run_mc._mpc_config(OmegaConf.create(LOW_GRIP)).steer_in_stop
 
 
 @pytest.mark.parametrize(

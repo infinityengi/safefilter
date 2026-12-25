@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Added an optional steering-lag model to the racing filter (`steer_lag_s`, `steer_rate_max`; off by default, `acados_racing` only). See D46.
 - Added `lateral_margin_rate`, a racing back-off that grows with look-ahead time (needs the steering-lag model; zero by default), and raised the force-change weight with that model on so plans ending on the terminal limit converge. See D46.
 - Added `planning_friction` to the racing filter configuration (off by default, `acados_racing` only): the solver and estimator use low-grip tyres whose rear grip is shared with the drive or brake force, and `CentrelineBrake` limits steering and braking to the same grip. `DynamicBicycle`, `FrenetBicycle`, `CentrelineBrake` and `RacingEstimation` accept `friction`. See D47.
+- Added `steer_in_stop` (off by default; on with `planning_friction`): STOP keeps steering with the terminal controller while the current estimate is fresh and valid, instead of going straight on in a bend. See D48.
 - With the steering-lag model on, the racing solver aims 0.1 mm inside the terminal limits, accepts a dynamics residual of 1e-4 and damps its steps, so fewer solves run out of iterations. See D47.
 - Added episode replay, lap-target measurement, and hard-infeasibility counts that distinguish solver statuses 4 and 9 from other failures.
 - Added a repeatable Gazebo sweep with manifest-based retries limited to pre-goal timeouts, signed clearance measurements, and timing and delay summaries.

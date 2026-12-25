@@ -295,6 +295,34 @@ and 1 of 64 with it. This is a separate open hazard. Solver failures rose and re
 the 0.5% target: the low-grip problem is harder to converge. This is simulation evidence, not benchmark evidence: published
 configurations keep the option off.
 
+**D48 (Steer in STOP while the estimate is good, on with `planning_friction`).** STOP brakes
+without steering because its first causes are a stale or invalid estimate, where steering
+would be blind. It is also entered on low ensemble certainty, when the estimate is fine. In
+a bend the car then went straight on, the solver failed, and STOP never ended; this caused
+the D47 whole-lap departure.
+
+With `steer_in_stop`, STOP uses the terminal controller whenever the current estimate is
+fresh and valid, and is unchanged otherwise. `run_mc` sets it with `planning_friction`, whose
+grip limit makes steering while braking safe. The certainty threshold and the one-step trigger
+are unchanged: steering was enough, so the check was not weakened. Published configurations
+keep the straight STOP and therefore this hazard.
+
+Calibration (master 3101, three cars, three bends, friction 0.65 and 1.0) with certainty
+forced low in each bend for one step or 0.5 s: 29 of 36 drives left the track or stopped for
+good with the straight STOP, 0 of 36 with steering.
+
+One validation, fixed beforehand, with fresh cars (master 5505) and friction as drawn:
+
+| | Before | With D48 |
+|---|---|---|
+| Forced one-step dips in bends, cars that left the track or stopped for good | 16/16 | 0/16 |
+| Whole laps without forced dips, cars that spun, left the track or stopped | not run | 0/6 |
+
+STOP lasted at most 0.8 s in the forced cases. It did not occur in the six whole laps, so those
+check for regressions rather than for this fix; the D47 failure itself, rerun, stays on the
+track. Zero of 16 allows a rate of up to 21%, zero of 6 up to 46% (95% Clopper-Pearson).
+Status 2 is still 7.0% of steps against a 0.5% target. Simulation only, not benchmark evidence.
+
 ### D45 (proposed, owner decides): M6 coverage target
 
 The historical M6 results missed the 93.5–96.5% per-dimension gate:

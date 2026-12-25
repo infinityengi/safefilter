@@ -123,7 +123,7 @@ nan_detected=…)` selects STOP without solving. Recovery requires
 full filter-call deadline from entry to the supervision decision, including
 tightening and solve. The reported `solve_time_s` remains solve-only. For the racing
 and differential-drive controllers, STOP uses straight braking or zero
-Twist, respectively, instead of TERMINAL feedback (see §8).
+Twist, respectively, instead of TERMINAL feedback (see §8; D48 adds an option).
 
 The ROS 2 node uses the nominal PSF without ensemble, latency, or estimator
 tightening. The benchmark caller, not the filter, writes the `StepRecord`.
@@ -302,7 +302,8 @@ TERMINAL before it collapses).
 
 Return to NOMINAL only after **K consecutive successful solves** (`recover_after_k_solves`).
 STOP keeps its emergency command during those recovery ticks. Racing reuses the
-standstill damping from D43 without the terminal controller's centreline steering.
+standstill damping from D43 without the terminal controller's centreline steering,
+unless `steer_in_stop` is set and the current estimate is fresh and valid (D48).
 It can use the last trusted estimate for one emergency command if the current
 estimate is invalid or stale. Before a trusted estimate or during continued
 estimate loss it commands zero force and zero steering rather than hold a signed

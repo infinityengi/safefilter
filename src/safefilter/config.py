@@ -32,6 +32,10 @@ class FilterConfig:
 
     With that model, ``lateral_margin_rate`` (m/s) widens the racing back-off from both
     track edges in proportion to look-ahead time, as the prediction error grows.
+
+    ``steer_in_stop`` lets STOP use the backup's ordinary feedback while the current
+    estimate is fresh and valid, for example after low certainty. For a car, use it only
+    with a backup that keeps combined steering and braking within the available grip.
     """
 
     horizon: int = 30
@@ -56,6 +60,7 @@ class FilterConfig:
     steer_lag_s: float | None = None
     steer_rate_max: float | None = None
     lateral_margin_rate: float = 0.0
+    steer_in_stop: bool = False
 
     def __post_init__(self) -> None:
         """Validate ranges; raise ``ValueError`` on inconsistent settings."""

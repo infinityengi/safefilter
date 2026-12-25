@@ -45,7 +45,9 @@ class SafetyFilter:
     backup
         Terminal controller. In STOP, an optional ``emergency_stop(x)`` method
         follows the same contract as the override below. Legacy controllers
-        without either keep using their ordinary action.
+        without either keep using their ordinary action. With
+        ``config.steer_in_stop``, STOP uses the ordinary action whenever the
+        current estimate is fresh and valid.
     tightening
         Sources selected at construction (empty = nominal PSF). ``ensemble``,
         ``latency`` and ``estimation`` use their respective config switches;
@@ -404,7 +406,8 @@ class SafetyFilter:
         else:
             self._have_plan = False
             emergency = None
-            if mode is FilterMode.STOP:
+            tracked = self.config.steer_in_stop and estimate_valid and not stale
+            if mode is FilterMode.STOP and not tracked:
                 emergency = self._emergency_stop
                 if emergency is None:
                     emergency = getattr(self.backup, "emergency_stop", None)

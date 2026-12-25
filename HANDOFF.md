@@ -38,10 +38,12 @@ Plan: `docs/roadmap/EXECUTION_PLAN.md` (ledger is the state)
   above is now in `src/` with the lag option. Do not retune on master 4404.
 - Whole laps on 4404 missed the target: 1/6 cars left the track (before: 2/6 spun). Status 2
   rose from 2.9% to 7.2% of steps. Cause of the departure: one low-certainty step
-  triggered STOP, which brakes without steering in a bend. Open, older than D47.
+  triggered STOP, which brakes without steering in a bend. Fixed with `planning_friction` on (D48);
+  published configurations still have it. Master 5505: 0/16 forced dips and 0/6 whole laps bad.
+  Do not retune on master 5505.
 - Background to D47: low-friction cars (about 0.72) can spin in ~10 m radius bends and never
   recover, 1 of 4 calibration car-laps with that trial. See D46.
-- Next: make STOP safe in bends and fix the certainty gate, then a held-out CLAIX run.
+- Next: cut the 7% of steps where the solver runs out of iterations, then a held-out CLAIX run.
 - Local data was moved out of `runs/` into the owner's archive folder
   `safefilter-archive-2026-12-24` (next to the repo). Its README has restore steps
   for the CLAIX evidence, policies, ensemble and Gazebo runs.

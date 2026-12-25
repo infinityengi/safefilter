@@ -378,6 +378,7 @@ def _make_filter(
     config = _mpc_config(cfg)
     terminal = LowSpeedTerminalSet(**cfg.terminal)
     friction = _planning_friction(cfg)
+    config = replace(config, steer_in_stop=friction is not None)
     backup = CentrelineBrake(env.track.curvature, -lower[0], upper[1], friction=friction)
     if cfg.backend == "tube_mpc":
         return TubeMpc(
