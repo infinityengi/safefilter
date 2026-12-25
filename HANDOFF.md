@@ -30,7 +30,12 @@ Plan: `docs/roadmap/EXECUTION_PLAN.md` (ledger is the state)
   option on, plus `lateral_margin_rate` (use 0.5). Fresh seeds (master 3202),
   Hockenheim and Nuerburgring: 0/10 cars off or stuck, against 7/10 with the option
   off. Solver failures are still 3% (target 0.5%). Do not retune on master 3202.
-- Next: the remaining solver failures, then a held-out CLAIX run with new seeds.
+  Those 10 cars are 5 vehicles on 2 tracks, none with friction below 0.75.
+- Cause of the 3%: iterations cut short on the terminal limits, not infeasible. Trial, not in
+  `src/`: aim 0.1 mm inside the terminal box, residual 1e-4, damping 1e-3 gives 0.2%.
+- Separate hazard: low-friction cars (about 0.72) can spin in ~10 m radius bends and never
+  recover, 1 of 4 calibration car-laps with that trial. See D46.
+- Next: build the trial change, fix the low-friction spins, then a held-out CLAIX run.
 - Local data was moved out of `runs/` into the owner's archive folder
   `safefilter-archive-2026-12-24` (next to the repo). Its README has restore steps
   for the CLAIX evidence, policies, ensemble and Gazebo runs.

@@ -216,6 +216,27 @@ plan covered all but 5 of the 10,421 remaining failures; the terminal controller
 up to 31% (95% Clopper-Pearson). This is not benchmark evidence: published configurations
 keep the option off until a full held-out run.
 
+*Correction and cause of the remaining failures (2026-12-25), no source change:* the ten
+cars above are five sampled vehicles, each driven on both tracks, with friction 0.75–1.10
+(the plant draws 0.65–1.15). They are not ten independent draws: zero of five vehicles
+allows a rate of up to 52%.
+
+The remaining failures were replayed from calibration laps (Spielberg and Catalunya, master
+3101). They are iterations cut short, not infeasible problems: the plan ends on the
+terminal limits and force overshoots between iterations. Many last iterates miss the 1e-8
+terminal tolerance by about 1e-7 m. Three trial changes, driven on the same four car-laps:
+
+| Trial | Status 2 | Status 4 | Steps in fallback |
+|---|---|---|---|
+| As committed | 2.82% | 0.06% | 10.9% |
+| Aim 0.1 mm inside the terminal box, dynamics residual 1e-4 | 1.42% | 0% | 7.0% |
+| The same plus Levenberg–Marquardt damping 1e-3 | 0.21% | 1.63% | 6.6% |
+
+The plan is still judged against the true terminal box. The status 4 steps with damping are
+almost all one car that spun in a 10 m radius bend and stopped. A spin also occurred with
+no added margin. Both cars had low friction (0.72 and 0.73), and the solver failed only once
+the car was sliding. This is a separate hazard, which better convergence does not address.
+
 ### D45 (proposed, owner decides): M6 coverage target
 
 The historical M6 results missed the 93.5–96.5% per-dimension gate:
