@@ -16,17 +16,18 @@ class FrenetBicycle(DynamicsModel):
     Input ``u = [rear_longitudinal_force, steer]`` is in N and rad. Curvature
     (1/m) is held constant within each integration stage; NumPy methods use
     the constructor value unless overridden. The chart requires ``1 - n*kappa > 0``.
+    ``friction`` limits and couples the tyre forces as in :class:`DynamicBicycle`.
     """
 
     name = "frenet_bicycle"
     n_x = 6
     n_u = 2
 
-    def __init__(self, curvature: float = 0.0) -> None:
+    def __init__(self, curvature: float = 0.0, *, friction: float | None = None) -> None:
         if not isfinite(curvature):
             raise ValueError("curvature must be finite")
         self._curvature = curvature
-        self._cartesian = DynamicBicycle()
+        self._cartesian = DynamicBicycle(friction=friction)
         x, u, p, xdot = self.casadi_dynamics()
         rhs = ca.Function("frenet_bicycle_rhs", [x, u, p], [xdot])
         dt = ca.SX.sym("dt")

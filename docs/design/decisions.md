@@ -237,6 +237,64 @@ almost all one car that spun in a 10 m radius bend and stopped. A spin also occu
 no added margin. Both cars had low friction (0.72 and 0.73), and the solver failed only once
 the car was sliding. This is a separate hazard, which better convergence does not address.
 
+**D47 (Plan for low grip, off by default).** Cars with friction near 0.65–0.75 could spin in
+bends of about 10 m radius. Four causes were separated on calibration cars (master 3101):
+
+- The prediction model assumed friction 0.95 and let braking and cornering each use all of
+  it. At friction 0.65, full braking leaves the rear axle about 2,300 N of cornering force;
+  the model assumed 5,400 N.
+- The estimator used the same tyres and lateral velocity is not measured, so it reported
+  0.2 m/s of slide when the car had 1.0 m/s.
+- Solves ran out of iterations in the bend (D46), which hands over to the terminal controller.
+- The terminal controller braked fully and steered fully at 7–8 m/s, which spins such a car.
+
+Setting `planning_friction` in a racing filter config (`acados_racing`, low-speed terminal
+set) gives the solver and estimator tyres with that friction and shared rear grip, and makes
+`CentrelineBrake` steer within 80% of the grip and brake with what cornering leaves over. The
+error tubes keep the nominal model, which their ensemble was trained around. The solver part
+applies whenever the steering-lag model is on: aim 0.1 mm inside the terminal limits, accept a
+dynamics residual of 1e-4, damping 1e-3. Plans are still judged on the true limits. With
+default settings, 400 solves, 200 terminal actions and 200 model steps are byte-identical to
+the previous source.
+
+Same six calibration cars, three bends, friction set to 0.65, 18 drives per row:
+
+| | Spun | Slid over 1 m/s |
+|---|---|---|
+| Before | 7 | 10 |
+| Terminal controller only | 7 | 10 |
+| Plan and solver | 2 | 10 |
+| Plan, solver and estimator | 2 | 2 |
+| Plan, estimator and terminal controller, no solver change | 1 | 1 |
+| All four | 0 | 0 |
+
+One validation run, fixed beforehand, with fresh cars (master 4404), `planning_friction` 0.65,
+`lateral_margin_rate` 0.5, and friction set to 0.65–0.75 in the tightest bends of four tracks,
+eight different vehicles per track:
+
+| | Before | With D47 |
+|---|---|---|
+| Cars that spun | 6/32 | 0/32 |
+| Cars that slid over 1 m/s | 15/32 | 1/32 |
+| Mean speed in the bends | 8.8 m/s | 8.2 m/s |
+| Iterations exhausted (status 2) | 5.4% | 10.2% |
+| QP failures (status 4), mostly after a spin | 8.8% | 0.7% |
+
+Zero of 32 allows a rate of up to 11% (95% Clopper-Pearson). The Catalunya and Spielberg bends
+were also used for tuning, with other cars.
+
+**The whole-lap part of the same validation missed its target (no spin, stop or departure).**
+Six more fresh
+cars, friction as drawn (0.67–1.15), one lap each in 12 pieces on Hockenheim or Nürburgring:
+before, two cars spun and stopped for good; with D47 none spun, but one left the track by
+0.63 m and stopped. Status 2 rose from 2.9% to 7.2% of steps. The departure was not a spin: ensemble
+certainty fell to 0.345 for one step, below the 0.35 threshold, and STOP brakes without
+steering, so the car went straight on in a bend and never recovered. Both the threshold and
+the zero-steer STOP predate this change; STOP also occurred in 3 of 64 bend drives before it
+and 1 of 64 with it. This is a separate open hazard. Solver failures rose and remain far above
+the 0.5% target: the low-grip problem is harder to converge. This is simulation evidence, not benchmark evidence: published
+configurations keep the option off.
+
 ### D45 (proposed, owner decides): M6 coverage target
 
 The historical M6 results missed the 93.5–96.5% per-dimension gate:

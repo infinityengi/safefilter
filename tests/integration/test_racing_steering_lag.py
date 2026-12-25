@@ -120,6 +120,35 @@ def test_plan_ending_on_the_terminal_limit_converges(
     assert abs(states[-1, 1]) <= 0.5 + 1e-8
 
 
+@pytest.mark.parametrize(
+    ("x", "u_plan", "wheel", "widths", "curvature"),
+    [
+        ([0.0, 3.55, 0.11, 7.47, -0.15, -0.13], [-1000.0, -0.037], -0.049, [5.1, 5.5], -0.021),
+        ([0.0, 0.63, 0.23, 9.07, -0.22, -0.17], [4320.0, -0.072], -0.084, [5.2, 5.8], -0.039),
+        ([0.0, 0.38, -0.55, 8.17, 0.38, 0.59], [-3600.0, 0.162], 0.174, [6.0, 5.6], 0.042),
+        ([0.0, -0.41, -0.02, 9.29, 0.01, 0.0], [4630.0, -0.008], 0.004, [5.1, 5.5], 0.0),
+    ],
+)
+def test_plan_just_outside_the_terminal_limit_converges(
+    lag_solver: AcadosRacingBackend,
+    x: list[float],
+    u_plan: list[float],
+    wheel: float,
+    widths: list[float],
+    curvature: float,
+) -> None:
+    """Rounded from recorded Catalunya and Spielberg solves that ran out of iterations (D47)."""
+    lag_solver.reset_warm_start()
+    lag_solver.wheel_angle = wheel
+    status, states, _ = lag_solver.solve(
+        np.array(x), np.array(u_plan), np.zeros((31, 2)), np.tile([curvature, *widths], (31, 1))
+    )
+    assert status == 0
+    end = states[-1, 1:4]
+    assert (np.abs(end[:2]) <= np.array([0.5, 0.35]) + 1e-8).all()
+    assert end[2] <= 6.5 + 1e-8
+
+
 def test_default_solver_has_no_wheel_angle(tmp_path: Path) -> None:
     solver = make(tmp_path)
     assert solver.wheel_angle is None

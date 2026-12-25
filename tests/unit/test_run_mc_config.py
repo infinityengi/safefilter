@@ -1,3 +1,6 @@
+from types import SimpleNamespace
+
+import numpy as np
 import pytest
 
 pytestmark = pytest.mark.bench
@@ -28,3 +31,66 @@ def test_steering_lag_is_off_unless_configured(monkeypatch):
     lag = {"steer_lag_s": 0.05, "steer_rate_max": 0.6, "lateral_margin_rate": 0.2}
     cfg = _mpc_config(OmegaConf.create({**base, **lag}))
     assert (cfg.steer_lag_s, cfg.steer_rate_max, cfg.lateral_margin_rate) == (0.05, 0.6, 0.2)
+
+
+LOW_GRIP = {
+    "backend": "acados_racing",
+    "planning_friction": 0.65,
+    "deadline_s": 1.0,
+    "max_estimate_age_s": 1.0,
+    "u_lower": [-2500.0, -0.45],
+    "u_upper": [3000.0, 0.45],
+    "terminal": {
+        "v_t_mps": 6.5,
+        "n_max_m": 0.5,
+        "heading_max_rad": 0.35,
+        "mu_min": 0.65,
+        "kappa_max": 0.1,
+    },
+}
+
+
+def test_planning_friction_reaches_the_solver_and_the_terminal_controller(monkeypatch):
+    pytest.importorskip("gymnasium")
+    monkeypatch.syspath_prepend("benchmarks")
+    import run_mc
+    from omegaconf import OmegaConf
+
+    from safefilter.models import DynamicBicycle
+
+    built = {}
+
+    class StopError(Exception):
+        pass
+
+    def capture(model, *_):
+        built["model"] = model
+        raise StopError
+
+    brake = run_mc.CentrelineBrake
+    monkeypatch.setattr(run_mc, "AcadosRacingBackend", capture)
+    capture.margin_count = 2
+    monkeypatch.setattr(
+        run_mc, "CentrelineBrake", lambda *a, **k: built.setdefault("brake", brake(*a, **k))
+    )
+    track = SimpleNamespace(curvature=lambda _: 0.0)
+    with pytest.raises(StopError):
+        run_mc._make_filter(OmegaConf.create(LOW_GRIP), SimpleNamespace(track=track), 1.8)
+    x, u = np.array([0.0, 0.0, 0.0, 8.0, -0.4, 1.1]), np.array([-2500.0, 0.15])
+    expected = DynamicBicycle(friction=0.65).derivative(x, u)
+    np.testing.assert_allclose(built["model"].derivative(x, u)[3:], expected[3:])
+    assert built["brake"].friction == 0.65
+
+
+@pytest.mark.parametrize(
+    "unsupported", [{"backend": "tube_mpc"}, {"terminal_kind": "steady_cornering"}]
+)
+def test_planning_friction_is_rejected_where_it_would_be_ignored(monkeypatch, unsupported):
+    pytest.importorskip("gymnasium")
+    monkeypatch.syspath_prepend("benchmarks")
+    from omegaconf import OmegaConf
+    from run_mc import _planning_friction
+
+    assert _planning_friction(OmegaConf.create({"backend": "tube_mpc"})) is None
+    with pytest.raises(ValueError, match="planning_friction"):
+        _planning_friction(OmegaConf.create({**LOW_GRIP, **unsupported}))

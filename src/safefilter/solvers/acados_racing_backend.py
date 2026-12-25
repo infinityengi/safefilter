@@ -89,6 +89,13 @@ class AcadosRacingBackend(SolverBackend):
             envelope = terminal_set
         self._terminal_lo = np.array([-envelope.n_max_m, -envelope.heading_max_rad, 0.0])
         self._terminal_hi = np.array([envelope.n_max_m, envelope.heading_max_rad, envelope.v_t_mps])
+        # With steering lag, plans often end on the terminal limits, where RTI iterates stop
+        # about 1e-7 outside them. Aim slightly inside; plans are judged on the true limits.
+        aim_lo, aim_hi = self._terminal_lo, self._terminal_hi
+        if config.steer_rate_max is not None:
+            aim_lo = aim_lo + np.array([1e-4, 1e-4, 0.0])
+            aim_hi = aim_hi - 1e-4
+            self._eq_tol = 1e-4
         self._half_width = corridor.vehicle_width_m / 2
         self.steer_limits = (float(u_lower[1]), float(u_upper[1]))
         rate = config.steer_rate_max
@@ -206,7 +213,7 @@ class AcadosRacingBackend(SolverBackend):
             bounds.ubx = np.array([self._speed_cap])
             bounds.idxsbx = np.array([0])
         bounds.idxbx_e = np.arange(1, 4)
-        bounds.lbx_e, bounds.ubx_e = self._terminal_lo, self._terminal_hi
+        bounds.lbx_e, bounds.ubx_e = aim_lo, aim_hi
         for suffix, n_chart in (("_0", 4), ("", 4), ("_e", 1)):
             n_corner = int(suffix == "_e" and self._corner is not None)
             turn_limit = [1.0 + 1e-6] * int(suffix != "_e" and rate is not None)
@@ -250,6 +257,8 @@ class AcadosRacingBackend(SolverBackend):
         opts.hpipm_mode, opts.qp_solver_iter_max = "BALANCE", 50
         opts.hessian_approx, opts.regularize_method = "GAUSS_NEWTON", "PROJECT"
         opts.reg_epsilon = 1e-9  # preserve the reference's small state regularizer
+        if rate is not None:
+            opts.levenberg_marquardt = 1e-3  # keeps the force from overshooting between iterates
         opts.tol, opts.qp_tol = 1e-8, 1e-8
         # Active slack multipliers are O(1e4); use an absolute dual tolerance
         # appropriate to that scale without loosening primal feasibility.

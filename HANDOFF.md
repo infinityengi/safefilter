@@ -33,9 +33,15 @@ Plan: `docs/roadmap/EXECUTION_PLAN.md` (ledger is the state)
   Those 10 cars are 5 vehicles on 2 tracks, none with friction below 0.75.
 - Cause of the 3%: iterations cut short on the terminal limits, not infeasible. Trial, not in
   `src/`: aim 0.1 mm inside the terminal box, residual 1e-4, damping 1e-3 gives 0.2%.
-- Separate hazard: low-friction cars (about 0.72) can spin in ~10 m radius bends and never
+- Low-friction spins fixed on the same branch (D47), off by default: set `planning_friction` 0.65
+  with the lag option. Master 4404 bends: 0/32 cars spun, against 6/32 before. The solver trial
+  above is now in `src/` with the lag option. Do not retune on master 4404.
+- Whole laps on 4404 missed the target: 1/6 cars left the track (before: 2/6 spun). Status 2
+  rose from 2.9% to 7.2% of steps. Cause of the departure: one low-certainty step
+  triggered STOP, which brakes without steering in a bend. Open, older than D47.
+- Background to D47: low-friction cars (about 0.72) can spin in ~10 m radius bends and never
   recover, 1 of 4 calibration car-laps with that trial. See D46.
-- Next: build the trial change, fix the low-friction spins, then a held-out CLAIX run.
+- Next: make STOP safe in bends and fix the certainty gate, then a held-out CLAIX run.
 - Local data was moved out of `runs/` into the owner's archive folder
   `safefilter-archive-2026-12-24` (next to the repo). Its README has restore steps
   for the CLAIX evidence, policies, ensemble and Gazebo runs.

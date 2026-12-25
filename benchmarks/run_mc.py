@@ -90,6 +90,16 @@ def _mpc_config(cfg: DictConfig) -> FilterConfig:
     )
 
 
+def _planning_friction(cfg: DictConfig) -> float | None:
+    """Return the grip to plan for, or None for the nominal tyres."""
+    friction = cfg.get("planning_friction")
+    if friction is None:
+        return None
+    if cfg.backend != "acados_racing" or cfg.get("terminal_kind", "low_speed") != "low_speed":
+        raise ValueError("planning_friction needs acados_racing and the low-speed terminal set")
+    return float(friction)
+
+
 def _ancillary_gain(
     model: FrenetBicycle, dt_or_steps: float | FloatArray
 ) -> Callable[..., FloatArray]:
@@ -367,7 +377,8 @@ def _make_filter(
 
     config = _mpc_config(cfg)
     terminal = LowSpeedTerminalSet(**cfg.terminal)
-    backup = CentrelineBrake(env.track.curvature, -lower[0], upper[1])
+    friction = _planning_friction(cfg)
+    backup = CentrelineBrake(env.track.curvature, -lower[0], upper[1], friction=friction)
     if cfg.backend == "tube_mpc":
         return TubeMpc(
             model,
@@ -398,7 +409,9 @@ def _make_filter(
         tightening += extra
     elif cfg.get("use_latency_tightening", False) or cfg.get("use_estimation_tightening", False):
         raise ValueError("latency and estimator tightening require racing estimation_mode")
-    backend = backend_type(model, corridor, selected, lower, upper, config)
+    # The tubes keep the nominal model: their residual ensemble was trained around it.
+    planner = model if friction is None else FrenetBicycle(friction=friction)
+    backend = backend_type(planner, corridor, selected, lower, upper, config)
     return SafetyFilter(
         model,
         backend,
@@ -586,7 +599,7 @@ def _run_suite(
         use_estimation = experiment.get("estimation_mode", False)
         estimation_type = RacingEstimation if shock is None else _TunnelEstimation
         estimation = (
-            estimation_type()
+            estimation_type(friction=_planning_friction(filter_cfg))
             if use_estimation and filter_cfg.backend not in {"none", "oracle_mpc"}
             else None
         )

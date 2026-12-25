@@ -4,6 +4,7 @@ import pytest
 from scipy.integrate import solve_ivp
 
 from safefilter import models
+from safefilter.sim import PlantParams, RacingPlant
 
 
 @pytest.mark.parametrize("kind", ["kinematic", "linear", "pacejka"])
@@ -77,3 +78,33 @@ def test_tyre_models_agree_at_small_slip_but_pacejka_limits_force() -> None:
     assert pacejka.force(1e-5) == pytest.approx(0.65)
     assert 0.0 < pacejka.force(0.3) <= 6000.0 < linear.force(0.3)
     assert pacejka.force(-0.3) == pytest.approx(-pacejka.force(0.3))
+
+
+@pytest.mark.parametrize("force", [-2500.0, 0.0, 3000.0])
+def test_friction_setting_matches_the_low_grip_plant_near_the_limit(force: float) -> None:
+    # Hard cornering at 8 m/s: drive or brake force takes grip from the rear tyres.
+    x, u = np.array([0.0, 0.0, 0.0, 8.0, -0.4, 1.1]), np.array([force, 0.15])
+    plant = RacingPlant(PlantParams(friction=0.65))
+    expected = plant.derivative(np.array([*x, u[1]]), u)[3:6]
+    low_grip = models.DynamicBicycle(friction=0.65).derivative(x, u)[3:]
+    np.testing.assert_allclose(low_grip, expected, atol=0.3)
+    assert np.abs(models.DynamicBicycle().derivative(x, u)[3:] - expected).max() > 1.0
+
+
+def test_friction_setting_stays_finite_when_the_force_uses_all_the_grip() -> None:
+    model = models.DynamicBicycle(friction=0.3)
+    x = np.array([0.0, 0.0, 0.0, 8.0, -0.4, 1.1])
+    for force in (-2500.0, 3000.0):
+        assert np.isfinite(model.derivative(x, np.array([force, 0.1]))).all()
+        assert all(np.isfinite(j).all() for j in model.linearize(x, np.array([force, 0.1]), 0.02))
+
+
+@pytest.mark.parametrize("friction", [0.0, -0.5, float("nan")])
+def test_friction_setting_must_be_positive(friction: float) -> None:
+    with pytest.raises(ValueError, match="friction"):
+        models.DynamicBicycle(friction=friction)
+
+
+def test_linear_tyres_have_no_friction_setting() -> None:
+    with pytest.raises(ValueError, match="linear"):
+        models.DynamicBicycle("linear", friction=0.65)

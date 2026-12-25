@@ -60,3 +60,12 @@ def test_frenet_chart_rejects_singular_offset():
     x = np.array([0.0, 4.0, 0.0, 1.0, 0.0, 0.0])
     with pytest.raises(ValueError, match="1 - n"):
         model.step(x, np.zeros(2), 0.02)
+
+
+def test_friction_setting_reaches_the_numeric_and_symbolic_dynamics():
+    x, u = np.array([0.0, 0.2, 0.1, 8.0, -0.4, 1.1]), np.array([-2500.0, 0.15])
+    model = FrenetBicycle(0.08, friction=0.65)
+    x_sym, u_sym, p_sym, xdot = model.casadi_dynamics()
+    symbolic = np.ravel(ca.Function("rhs", [x_sym, u_sym, p_sym], [xdot])(x, u, 0.08))
+    np.testing.assert_allclose(model.derivative(x, u), symbolic, atol=1e-9)
+    np.testing.assert_allclose(symbolic[3:], DynamicBicycle(friction=0.65).derivative(x, u)[3:])

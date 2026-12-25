@@ -13,7 +13,7 @@ def _central_jacobian(fun: Callable[[FloatArray], FloatArray], z: FloatArray) ->
     return np.column_stack([(fun(z + dz) - fun(z - dz)) / (2 * h) for dz in h * np.eye(z.size)])
 
 
-@pytest.mark.parametrize("kind", ["kinematic", "linear", "pacejka"])
+@pytest.mark.parametrize("kind", ["kinematic", "linear", "pacejka", "low_grip"])
 def test_vehicle_jacobians_match_numpy_finite_differences(
     kind: str, rng: np.random.Generator
 ) -> None:
@@ -23,7 +23,11 @@ def test_vehicle_jacobians_match_numpy_finite_differences(
         x_bounds = [10.0, 10.0, 3.0, 15.0]
         u_bounds = [2.0, 0.3]
     else:
-        model = models.DynamicBicycle(kind)
+        model = (
+            models.DynamicBicycle(friction=0.65)
+            if kind == "low_grip"
+            else models.DynamicBicycle(kind)
+        )
         x_bounds = [10.0, 10.0, 3.0, 15.0, 0.4, 0.4]
         u_bounds = [2500.0, 0.3]
     assert isinstance(model, DynamicsModel)

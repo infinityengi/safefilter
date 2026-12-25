@@ -93,3 +93,43 @@ def test_brake_settles_to_standstill_under_60ms_delay_without_reverse_creep(emer
             min_vx = min(min_vx, float(state[3]))
     assert min_vx >= -0.05
     assert abs(state[3]) < 1e-2
+
+
+def _brake_out_of_a_bend(friction):
+    """Take over a cornering grip-0.65 car; return its largest slide and end speed."""
+    kappa = 0.08
+    plant = RacingPlant(PlantParams(mass_kg=1125.0, yaw_inertia_kgm2=1740.0, friction=0.65))
+    brake = CentrelineBrake(lambda _: kappa, 2500.0, 0.45, friction=friction)
+    # Recorded before a spin (D47): 1.5 m right of the centreline, about 6.2 m/s^2 of cornering.
+    frenet = np.array([0.0, -1.5, -0.12, 7.8, 0.15, 0.79])
+    state = np.array([0.0, 0.0, 0.0, *frenet[3:], 0.24])
+    slide = 0.0
+    for _ in range(150):
+        command = brake(frenet)
+        for _ in range(10):
+            state = plant.step(state, command)
+            metric = 1 - frenet[1] * kappa
+            progress = (state[3] * np.cos(frenet[2]) - state[4] * np.sin(frenet[2])) / metric
+            offset = state[3] * np.sin(frenet[2]) + state[4] * np.cos(frenet[2])
+            frenet[:3] += plant.dt_s * np.array([progress, offset, state[5] - kappa * progress])
+        frenet[3:] = state[3:6]
+        slide = max(slide, abs(state[4]))
+    return slide, float(state[3])
+
+
+def test_friction_limit_stops_the_terminal_controller_from_spinning_the_car():
+    slide, _ = _brake_out_of_a_bend(None)
+    assert slide > 1.5  # full braking and steering together: the car spins
+    slide, speed = _brake_out_of_a_bend(0.65)
+    assert slide < 1.0
+    assert speed < 4.0  # and it still slows the car
+
+
+def test_friction_limit_keeps_full_braking_on_a_straight():
+    brake = CentrelineBrake(lambda _: 0.0, 2500.0, 0.45, friction=0.65)
+    np.testing.assert_array_equal(brake(np.array([0.0, 0.0, 0.0, 8.0, 0.0, 0.0])), [-2500.0, 0.0])
+
+
+def test_friction_limit_must_be_positive():
+    with pytest.raises(ValueError, match="friction"):
+        CentrelineBrake(lambda _: 0.0, 2500.0, 0.45, friction=0.0)
