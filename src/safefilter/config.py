@@ -29,6 +29,9 @@ class FilterConfig:
     Set ``steer_lag_s`` and ``steer_rate_max`` (rad/s) together to plan the wheel
     angle a lagging, rate-limited steering actuator can reach. By default the
     prediction model turns the wheels instantly.
+
+    With that model, ``lateral_margin_rate`` (m/s) widens the racing back-off from both
+    track edges in proportion to look-ahead time, as the prediction error grows.
     """
 
     horizon: int = 30
@@ -52,6 +55,7 @@ class FilterConfig:
     soft_speed_cap_mps: float | None = None
     steer_lag_s: float | None = None
     steer_rate_max: float | None = None
+    lateral_margin_rate: float = 0.0
 
     def __post_init__(self) -> None:
         """Validate ranges; raise ``ValueError`` on inconsistent settings."""
@@ -90,6 +94,10 @@ class FilterConfig:
             v is not None and np.isfinite(v) and v > 0 for v in steering
         ):
             raise ValueError("steer_lag_s and steer_rate_max must both be finite and positive")
+        if not np.isfinite(self.lateral_margin_rate) or self.lateral_margin_rate < 0:
+            raise ValueError("lateral_margin_rate must be finite and >= 0")
+        if self.lateral_margin_rate > 0 and self.steer_rate_max is None:
+            raise ValueError("lateral_margin_rate needs steer_lag_s and steer_rate_max")
 
     @property
     def time_steps(self) -> FloatArray:

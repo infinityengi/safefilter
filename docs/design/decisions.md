@@ -193,6 +193,29 @@ until the RTI budget runs out. A trial weight of 1e-3 cut failures to 7%, but al
 then crossed the edge, by at most 0.21 m (1.6–2.8 m without the option at 7.5 m/s). The
 lateral margin there is about 0.03 m. The trial weight is not in the source.
 
+*Fix (2026-12-25), still off by default:* with the option on, the force-change weight is now
+1e-3, and `lateral_margin_rate` (m/s) adds a back-off that grows with look-ahead time, up to
+85% of the room on each side. It starts at zero, since a margin at the current position
+would itself trigger the fallback. The existing tubes shrink along the horizon (0.025 m to
+0.002 m) while the measured open-loop lateral error grows (95th percentile 0.03 m at 0.02 s,
+0.47 m at 1.8 s). A rate of 0.5 m/s was chosen on Spielberg and Catalunya: it covers the 99th
+percentile of the shortfall, and 0.3 m/s still let one car over the edge.
+
+One development check with parameters fixed beforehand, on Hockenheim and Nürburgring with
+fresh seeds (master 3202), `M_full_quad`, five cars per track, one lap each driven in 12
+separately started pieces:
+
+| | Option off | Option on, 0.5 m/s |
+|---|---|---|
+| Cars that left the track or stopped for good | 7/10 | 0/10 |
+| Least room to the edge | off by up to 5.4 m | 0.03 m |
+| Solver failures, all steps (Hockenheim / Nürburgring) | 17.6% / 19.7% | 3.3% / 2.7% |
+
+The departure target was met; the solver target (below 0.5% of steps) was missed. The stored
+plan covered all but 5 of the 10,421 remaining failures; the terminal controller took those. Zero of 10 still allows a rate of
+up to 31% (95% Clopper-Pearson). This is not benchmark evidence: published configurations
+keep the option off until a full held-out run.
+
 ### D45 (proposed, owner decides): M6 coverage target
 
 The historical M6 results missed the 93.5–96.5% per-dimension gate:

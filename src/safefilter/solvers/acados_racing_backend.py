@@ -176,7 +176,10 @@ class AcadosRacingBackend(SolverBackend):
         cost.cost_type_0 = cost.cost_type = cost.cost_type_e = "NONLINEAR_LS"
         if self._speed_cap is not None:
             cost.W_0 = 2 * np.diag([1.0, 500.0] + [1e-9] * 6)
-            cost.W = 2 * np.diag([1e-5, 10.0] + [1e-9] * 6)
+            # With steering lag, plans often end on the terminal limit. A smaller force weight
+            # then lets iterates swap near-equal force plans until the RTI budget is spent.
+            force_change = 1e-5 if rate is None else 1e-3
+            cost.W = 2 * np.diag([force_change, 10.0] + [1e-9] * 6)
         else:
             cost.W_0 = 2 * np.diag([1.0] * 2 + [1e-9] * 6)
             cost.W = 2 * np.diag([1e-3] * 2 + [1e-9] * 6)

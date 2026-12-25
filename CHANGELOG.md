@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Added an optional steering-lag model to the racing filter (`steer_lag_s`, `steer_rate_max`; off by default, `acados_racing` only). See D46.
+- Added `lateral_margin_rate`, a racing back-off that grows with look-ahead time (needs the steering-lag model; zero by default), and raised the force-change weight with that model on so plans ending on the terminal limit converge. See D46.
 - Added episode replay, lap-target measurement, and hard-infeasibility counts that distinguish solver statuses 4 and 9 from other failures.
 - Added a repeatable Gazebo sweep with manifest-based retries limited to pre-goal timeouts, signed clearance measurements, and timing and delay summaries.
 - Added the simulation report, slides, demo reel, and owner CLAIX runbook. Historical racing numbers remain separate from results reproduced locally.

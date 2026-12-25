@@ -119,6 +119,10 @@ class SafetyFilter:
         )
         self._gradients = np.broadcast_to(rows, (N + 1, nc, nx))
         self._lateral_cap = np.empty_like(self._margins)
+        self._growth: FloatArray | None = None
+        if self.config.lateral_margin_rate > 0:
+            look_ahead = np.concatenate(([0.0], np.cumsum(self.config.time_steps)))
+            self._growth = self.config.lateral_margin_rate * look_ahead[:, None]
         self._trusted_states = np.empty((N + 1, nx))
         self._shift_x = np.empty_like(self._trusted_states)
         self._shift_u = np.empty((N, nu))
@@ -253,11 +257,21 @@ class SafetyFilter:
             return base, float("nan")
         combined = self._combiner.combine(self._sources)
         if self._racing and params is not None:
-            np.subtract(params[:, 1:], self._half_width, out=self._lateral_cap)
-            np.maximum(self._lateral_cap, 0.0, out=self._lateral_cap)
-            np.multiply(self._lateral_cap, 0.85, out=self._lateral_cap)
+            self._set_lateral_cap(params)
             np.minimum(combined, self._lateral_cap, out=combined)
         return combined, certainty
+
+    def _set_lateral_cap(self, params: FloatArray) -> None:
+        """Limit back-offs to 85% of the room on each side, so a corridor always remains."""
+        np.subtract(params[:, 1:], self._half_width, out=self._lateral_cap)
+        np.maximum(self._lateral_cap, 0.0, out=self._lateral_cap)
+        np.multiply(self._lateral_cap, 0.85, out=self._lateral_cap)
+
+    def _grow(self, margins: FloatArray, params: FloatArray) -> FloatArray:
+        """Widen margins with look-ahead time, without shrinking any that exceed the cap."""
+        assert self._growth is not None
+        self._set_lateral_cap(params)
+        return np.maximum(margins, np.minimum(margins + self._growth, self._lateral_cap))
 
     def filter(
         self,
@@ -295,6 +309,8 @@ class SafetyFilter:
         With a steering-lag model, the plan holds wheel angles. The filter estimates the
         current angle from the commands it issued, one per first shooting step, starting
         from straight wheels at reset. ``u_plan`` and ``u_safe`` remain steering commands.
+        ``lateral_margin_rate`` then adds to the combined racing margins, up to 85% of the
+        room on each side.
         """
         return self._filter_tick(x_hat, u_plan, t_meas, P_est, context, measured=x_hat)
 
@@ -348,6 +364,8 @@ class SafetyFilter:
             self._shift_plan(x_hat, proposal)
             margins, certainty = self._tighten(margins, params, P_est, context)
             invalid |= not isfinite(certainty)
+        if self._growth is not None and params is not None and not (invalid or stale):
+            margins = self._grow(margins, params)
         if not (invalid or stale):
             before_solve = monotonic()
             status, states, inputs = self.solver.solve(x_hat, proposal, margins, params)

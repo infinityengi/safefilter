@@ -86,6 +86,7 @@ def _mpc_config(cfg: DictConfig) -> FilterConfig:
         soft_speed_cap_mps=cfg.get("soft_speed_cap_mps", defaults.soft_speed_cap_mps),
         steer_lag_s=cfg.get("steer_lag_s", defaults.steer_lag_s),
         steer_rate_max=cfg.get("steer_rate_max", defaults.steer_rate_max),
+        lateral_margin_rate=cfg.get("lateral_margin_rate", defaults.lateral_margin_rate),
     )
 
 

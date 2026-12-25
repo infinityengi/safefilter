@@ -90,6 +90,36 @@ def test_warm_start_keeps_the_turn_rate(lag_solver: AcadosRacingBackend) -> None
         x, angle = states[1].copy(), float(inputs[0, 1])
 
 
+@pytest.mark.parametrize(
+    ("x", "u_plan", "wheel", "widths", "curvature"),
+    [
+        ([0.0, -0.73, -0.03, 7.51, 0.10, 0.16], [-30.0, 0.052], 0.064, [3.9, 3.5], 0.023),
+        ([0.0, -0.72, -0.02, 7.41, 0.11, 0.15], [260.0, 0.049], 0.061, [4.2, 4.0], 0.024),
+        ([0.0, -0.76, -0.03, 7.50, 0.19, 0.20], [0.0, 0.054], 0.066, [4.2, 4.0], 0.024),
+        ([0.0, -0.74, -0.03, 7.49, 0.09, 0.12], [20.0, 0.037], 0.049, [4.0, 3.6], 0.023),
+    ],
+)
+def test_plan_ending_on_the_terminal_limit_converges(
+    lag_solver: AcadosRacingBackend,
+    x: list[float],
+    u_plan: list[float],
+    wheel: float,
+    widths: list[float],
+    curvature: float,
+) -> None:
+    """Rounded from recorded Hockenheim solves whose force plan never settled (D46)."""
+    lag_solver.reset_warm_start()
+    lag_solver.wheel_angle = wheel
+    status, states, _ = lag_solver.solve(
+        np.array(x),
+        np.array(u_plan),
+        np.zeros((31, 2)),
+        np.tile([curvature, *widths], (31, 1)),
+    )
+    assert status == 0
+    assert abs(states[-1, 1]) <= 0.5 + 1e-8
+
+
 def test_default_solver_has_no_wheel_angle(tmp_path: Path) -> None:
     solver = make(tmp_path)
     assert solver.wheel_angle is None

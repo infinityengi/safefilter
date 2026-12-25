@@ -66,10 +66,22 @@ def test_config_needs_two_positive_steering_values(options: dict[str, float]) ->
         FilterConfig(**options)  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize("rate", [-0.1, float("nan"), float("inf")])
+def test_margin_rate_must_be_finite_and_nonnegative(rate: float) -> None:
+    with pytest.raises(ValueError, match="lateral_margin_rate must"):
+        FilterConfig(steer_lag_s=LAG_S, steer_rate_max=RATE, lateral_margin_rate=rate)
+
+
+def test_margin_rate_needs_the_steering_lag_model() -> None:
+    with pytest.raises(ValueError, match="lateral_margin_rate needs"):
+        FilterConfig(lateral_margin_rate=0.1)
+
+
 class WheelBackend:
     """Return a chosen plan, recording what the filter asked for."""
 
     margin_count = 2
+    _half_width = 0.9
     solve_time_s = 0.001
     steer_limits = (-0.45, 0.45)
 
@@ -82,6 +94,7 @@ class WheelBackend:
 
     def solve(self, x0, u_plan, margins, params):  # type: ignore[no-untyped-def]
         self.seen_angle, self.seen_plan = self.wheel_angle, u_plan.copy()
+        self.seen_margins = margins.copy()
         self.states[0] = x0
         self.inputs[0] = u_plan
         if self.first is not None:
@@ -89,9 +102,15 @@ class WheelBackend:
         return self.status, self.states, self.inputs
 
 
-def lag_filter() -> tuple[SafetyFilter, WheelBackend]:
+def lag_filter(margin_rate: float = 0.0) -> tuple[SafetyFilter, WheelBackend]:
     config = FilterConfig(
-        horizon=3, n_fine=3, max_estimate_age_s=1, steer_lag_s=LAG_S, steer_rate_max=RATE
+        horizon=3,
+        n_fine=2,
+        dt_coarse=0.08,
+        max_estimate_age_s=1,
+        steer_lag_s=LAG_S,
+        steer_rate_max=RATE,
+        lateral_margin_rate=margin_rate,
     )
     backend = WheelBackend(3)
     return SafetyFilter(LinearCar(), backend, lambda x: np.zeros(2), (), config), backend
@@ -188,3 +207,38 @@ def test_solver_without_a_wheel_model_is_rejected() -> None:
     config = FilterConfig(horizon=3, n_fine=3, steer_lag_s=LAG_S, steer_rate_max=RATE)
     with pytest.raises(ValueError, match="solver does not model steering lag"):
         SafetyFilter(LinearCar(), Plain(), lambda x: np.zeros(2), (), config)  # type: ignore[arg-type]
+
+
+def step_on_road(sf: SafetyFilter, half_width: float, margin: float):  # type: ignore[no-untyped-def]
+    context: dict[str, object] = {
+        "params": np.tile([0.0, half_width, half_width], (4, 1)),
+        "margins": np.full((4, 2), margin),
+    }
+    return sf.filter(np.zeros(6), np.zeros(2), monotonic(), context=context)
+
+
+def test_margin_grows_with_look_ahead_time_on_both_sides() -> None:
+    sf, backend = lag_filter(margin_rate=0.5)
+    result = step_on_road(sf, half_width=4.0, margin=0.1)
+    expected = 0.1 + 0.5 * np.array([0.0, 0.02, 0.04, 0.12])
+    np.testing.assert_allclose(backend.seen_margins, np.column_stack([expected, expected]))
+    np.testing.assert_array_equal(result.margins, backend.seen_margins)
+
+
+def test_growing_margin_leaves_room_on_a_narrow_road() -> None:
+    sf, backend = lag_filter(margin_rate=100.0)
+    step_on_road(sf, half_width=2.0, margin=0.1)
+    np.testing.assert_allclose(backend.seen_margins[0], 0.1)
+    np.testing.assert_allclose(backend.seen_margins[1:], 0.85 * (2.0 - 0.9))
+
+
+def test_growing_margin_never_reduces_a_larger_margin() -> None:
+    sf, backend = lag_filter(margin_rate=0.5)
+    step_on_road(sf, half_width=1.0, margin=0.3)
+    np.testing.assert_allclose(backend.seen_margins, 0.3)
+
+
+def test_margins_are_untouched_by_default() -> None:
+    sf, backend = lag_filter()
+    step_on_road(sf, half_width=4.0, margin=0.1)
+    np.testing.assert_array_equal(backend.seen_margins, np.full((4, 2), 0.1))
