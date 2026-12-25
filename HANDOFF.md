@@ -24,9 +24,13 @@ Plan: `docs/roadmap/EXECUTION_PLAN.md` (ledger is the state)
 - 65 of 91 Hockenheim failures start 3,600-3,800 m into the lap. Replays point to
   the plant's steering lag, which the model lacks. Branch
   `feat/steering-lag-model` (local, not pushed) adds it as an option, off by
-  default (D46). It kept 9/9 cars on track at 7.5 m/s; without it 0/9 stayed on.
-- Still open: the solver fails on over half of the steps in that corner, cause
-  unknown. Then other corners and fresh seeds.
+  default (D46). Keep it off: the 9/9 cars on track at 7.5 m/s relied partly on
+  solver failures, which made the car follow stored plans back to the middle.
+- Cause of those failures: chattering at the 0.5 m terminal limit, because the
+  force-change weight is only 1e-5. 1e-3 fixes the solver, but then all 9 cars
+  cross the edge by up to 0.2 m: the ~3 cm margin is too thin. Trial weight plus
+  0.3 m margin at free speed: 0/9 off. Not in `src/`. Details: private PLAN.md §2.
+- Then other corners and fresh seeds.
 - Local data was moved out of `runs/` into the owner's archive folder
   `safefilter-archive-2026-12-24` (next to the repo). Its README has restore steps
   for the CLAIX evidence, policies, ensemble and Gazebo runs.

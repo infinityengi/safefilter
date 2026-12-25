@@ -186,6 +186,13 @@ for lag ×0.5 or ×2 and rate ×0.7 or ×1.5. The solver still failed on 54–70
 steps at 7.5 m/s, so the option reduces departures but does not fix solver failures. Keep
 it off in published configurations until it is evaluated on fresh seeds.
 
+*Correction (2026-12-25):* the 0/9 at 7.5 m/s relied partly on those solver failures: 81% of
+corner steps followed a stored plan back towards the centreline. The failures come from
+the 1e-5 force-change weight, which lets iterates chatter at the 0.5 m terminal limit
+until the RTI budget runs out. A trial weight of 1e-3 cut failures to 7%, but all nine cars
+then crossed the edge, by at most 0.21 m (1.6–2.8 m without the option at 7.5 m/s). The
+lateral margin there is about 0.03 m. The trial weight is not in the source.
+
 ### D45 (proposed, owner decides): M6 coverage target
 
 The historical M6 results missed the 93.5–96.5% per-dimension gate:
