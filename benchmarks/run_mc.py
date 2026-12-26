@@ -84,7 +84,22 @@ def _mpc_config(cfg: DictConfig) -> FilterConfig:
         use_certainty_constraint=False,
         certainty_threshold=cfg.get("certainty_threshold", defaults.certainty_threshold),
         soft_speed_cap_mps=cfg.get("soft_speed_cap_mps", defaults.soft_speed_cap_mps),
+        steer_lag_s=cfg.get("steer_lag_s", defaults.steer_lag_s),
+        steer_rate_max=cfg.get("steer_rate_max", defaults.steer_rate_max),
+        lateral_margin_rate=cfg.get("lateral_margin_rate", defaults.lateral_margin_rate),
+        lateral_margin_m=cfg.get("lateral_margin_m", defaults.lateral_margin_m),
+        rear_slip_max=cfg.get("rear_slip_max", defaults.rear_slip_max),
     )
+
+
+def _planning_friction(cfg: DictConfig) -> float | None:
+    """Return the grip to plan for, or None for the nominal tyres."""
+    friction = cfg.get("planning_friction")
+    if friction is None:
+        return None
+    if cfg.backend != "acados_racing" or cfg.get("terminal_kind", "low_speed") != "low_speed":
+        raise ValueError("planning_friction needs acados_racing and the low-speed terminal set")
+    return float(friction)
 
 
 def _ancillary_gain(
@@ -364,7 +379,15 @@ def _make_filter(
 
     config = _mpc_config(cfg)
     terminal = LowSpeedTerminalSet(**cfg.terminal)
-    backup = CentrelineBrake(env.track.curvature, -lower[0], upper[1])
+    friction = _planning_friction(cfg)
+    config = replace(config, steer_in_stop=friction is not None)
+    backup = CentrelineBrake(
+        env.track.curvature,
+        -lower[0],
+        upper[1],
+        friction=friction,
+        rear_slip_max=config.rear_slip_limit,
+    )
     if cfg.backend == "tube_mpc":
         return TubeMpc(
             model,
@@ -395,7 +418,9 @@ def _make_filter(
         tightening += extra
     elif cfg.get("use_latency_tightening", False) or cfg.get("use_estimation_tightening", False):
         raise ValueError("latency and estimator tightening require racing estimation_mode")
-    backend = backend_type(model, corridor, selected, lower, upper, config)
+    # The tubes keep the nominal model: their residual ensemble was trained around it.
+    planner = model if friction is None else FrenetBicycle(friction=friction)
+    backend = backend_type(planner, corridor, selected, lower, upper, config)
     return SafetyFilter(
         model,
         backend,
@@ -583,7 +608,7 @@ def _run_suite(
         use_estimation = experiment.get("estimation_mode", False)
         estimation_type = RacingEstimation if shock is None else _TunnelEstimation
         estimation = (
-            estimation_type()
+            estimation_type(friction=_planning_friction(filter_cfg))
             if use_estimation and filter_cfg.backend not in {"none", "oracle_mpc"}
             else None
         )

@@ -6,6 +6,7 @@ from safefilter.models.dynamic_bicycle import DynamicBicycle
 from safefilter.models.frenet_bicycle import FrenetBicycle
 from safefilter.models.kinematic_bicycle import KinematicBicycle
 from safefilter.models.pendulum import Pendulum
+from safefilter.models.steering import SteeringActuator
 from safefilter.models.track import Track
 from safefilter.models.tyres import LinearTyre, PacejkaTyre
 
@@ -19,5 +20,6 @@ __all__ = [
     "LinearTyre",
     "PacejkaTyre",
     "Pendulum",
+    "SteeringActuator",
     "Track",
 ]

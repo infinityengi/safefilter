@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from abc import abstractmethod
 from collections.abc import Callable
-from typing import TypeVar
+from typing import Any, TypeVar
 
 import casadi as ca
 import numpy as np
@@ -15,6 +15,11 @@ from safefilter.types import DynamicsModel, FloatArray
 _FRONT_AXLE_M = 1.25
 _REAR_AXLE_M = 1.45
 _State = TypeVar("_State", FloatArray, ca.SX)
+
+
+def _rear_slip(vx: Any, vy: Any, yaw_rate: Any) -> Any:
+    """Tangent of the rear-axle slip angle, kept finite at standstill."""
+    return (vy - _REAR_AXLE_M * yaw_rate) / (vx + 0.5)
 
 
 def _rk4(

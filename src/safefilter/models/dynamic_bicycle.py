@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import casadi as ca
 import numpy as np
@@ -18,6 +19,8 @@ _BLEND_SPEED_MPS = 1.2
 _BLEND_WIDTH_MPS = 0.1
 _SLIP_REGULARIZATION_MPS = 0.01
 _RELAXATION_S = 0.1
+_CG_HEIGHT_M = 0.50
+_TYRE_SHAPE = 1.3
 
 
 class DynamicBicycle(_BicycleRK4):
@@ -26,13 +29,23 @@ class DynamicBicycle(_BicycleRK4):
     Input ``u = [rear_longitudinal_force, steer]`` is in N and rad; there is
     no drivetrain mapping. The tyre dynamics are for forward motion; below
     the blend midpoint the model favors kinematic motion.
+
+    With ``friction`` set, both axles saturate at that friction coefficient and the
+    drive or brake force takes grip from the rear tyres and shifts load between the
+    axles. By default friction is 0.95 and cornering ignores the longitudinal force.
     """
 
     name = "dynamic_bicycle"
     n_x = 6
     n_u = 2
 
-    def __init__(self, tyre: str = "pacejka") -> None:
+    def __init__(self, tyre: str = "pacejka", *, friction: float | None = None) -> None:
+        if friction is not None:
+            if not math.isfinite(friction) or friction <= 0:
+                raise ValueError("friction must be finite and positive")
+            if tyre == "linear":
+                raise ValueError("linear tyres have no friction limit")
+        self._friction = friction
         self._front: LinearTyre | PacejkaTyre
         self._rear: LinearTyre | PacejkaTyre
         if tyre == "linear":
@@ -46,13 +59,35 @@ class DynamicBicycle(_BicycleRK4):
             raise ValueError("Tyre must be 'linear' or 'pacejka'")
         super().__init__()
 
+    def _lateral_forces(self, front_slip: Any, rear_slip: Any, rear_force: Any, m: Any) -> Any:
+        """Return axle forces sharing grip with ``rear_force``; ``m`` is ``math`` or ``casadi``."""
+        assert self._friction is not None
+        weight = _MASS_KG * 9.81
+        shift = rear_force * _CG_HEIGHT_M / _WHEELBASE_M
+        front_peak = self._friction * (weight * _REAR_AXLE_M / _WHEELBASE_M - shift)
+        rear_static = self._friction * weight * _FRONT_AXLE_M / _WHEELBASE_M
+        rear_grip = rear_static + self._friction * shift
+        # Smoothly keep a fifth of the grip, so the root stays real and differentiable.
+        floor = (0.2 * rear_static) ** 2
+        spare = rear_grip**2 - rear_force**2 - floor
+        rear_peak = m.sqrt(floor + (spare + m.sqrt(spare**2 + floor**2)) / 2)
+
+        def force(slip: Any, stiffness: float, peak: Any) -> Any:
+            return peak * m.sin(_TYRE_SHAPE * m.atan(stiffness / (_TYRE_SHAPE * peak) * slip))
+
+        return force(front_slip, 65000.0, front_peak), force(rear_slip, 72000.0, rear_peak)
+
     def derivative(self, x: FloatArray, u: FloatArray) -> FloatArray:
         """Return ``xdot (6,)`` for state ``(6,)`` and input ``(2,)``."""
         heading, vx, vy, yaw = x[2:]
         rear_force, steer = u
         slip_speed = math.sqrt(vx**2 + _SLIP_REGULARIZATION_MPS**2)
-        front = self._front.force(steer - math.atan((_FRONT_AXLE_M * yaw + vy) / slip_speed))
-        rear = self._rear.force(math.atan((_REAR_AXLE_M * yaw - vy) / slip_speed))
+        front_slip = steer - math.atan((_FRONT_AXLE_M * yaw + vy) / slip_speed)
+        rear_slip = math.atan((_REAR_AXLE_M * yaw - vy) / slip_speed)
+        if self._friction is None:
+            front, rear = self._front.force(front_slip), self._rear.force(rear_slip)
+        else:
+            front, rear = self._lateral_forces(front_slip, rear_slip, rear_force, math)
         front_projected = front * math.cos(steer)
         ax = rear_force / _MASS_KG
         ax_dynamic = ax - front * math.sin(steer) / _MASS_KG + vy * yaw
@@ -86,8 +121,13 @@ class DynamicBicycle(_BicycleRK4):
         heading, vx, vy, yaw = x[2], x[3], x[4], x[5]
         rear_force, steer = u[0], u[1]
         slip_speed = ca.sqrt(vx**2 + _SLIP_REGULARIZATION_MPS**2)
-        front = self._front.casadi_force(steer - ca.atan((_FRONT_AXLE_M * yaw + vy) / slip_speed))
-        rear = self._rear.casadi_force(ca.atan((_REAR_AXLE_M * yaw - vy) / slip_speed))
+        front_slip = steer - ca.atan((_FRONT_AXLE_M * yaw + vy) / slip_speed)
+        rear_slip = ca.atan((_REAR_AXLE_M * yaw - vy) / slip_speed)
+        if self._friction is None:
+            front = self._front.casadi_force(front_slip)
+            rear = self._rear.casadi_force(rear_slip)
+        else:
+            front, rear = self._lateral_forces(front_slip, rear_slip, rear_force, ca)
         front_projected = front * ca.cos(steer)
         ax = rear_force / _MASS_KG
         ax_dynamic = ax - front * ca.sin(steer) / _MASS_KG + vy * yaw

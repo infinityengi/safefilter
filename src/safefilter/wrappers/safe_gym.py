@@ -34,8 +34,8 @@ class _ReceiptTracker(LatencyTracker):
 
 
 class _ReplayBicycle(DynamicBicycle):
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, friction: float | None = None) -> None:
+        super().__init__(friction=friction)
         self.jacobians: list[FloatArray] = []
 
     def step(self, x: FloatArray, u: FloatArray, dt: float) -> FloatArray:
@@ -57,12 +57,16 @@ class _SensedPlant(RacingPlant):
 
 
 class RacingEstimation:
-    """Run delayed racing sensing on plant ticks and estimate on control ticks."""
+    """Run delayed racing sensing on plant ticks and estimate on control ticks.
 
-    def __init__(self) -> None:
+    Lateral velocity is not measured, so the estimate relies on the tyre model. Set
+    ``friction`` to the low grip the filter plans for, or a sliding car looks stable.
+    """
+
+    def __init__(self, *, friction: float | None = None) -> None:
         self.tracker = _ReceiptTracker()
-        self._model = DynamicBicycle()
-        self._replay_model = _ReplayBicycle()
+        self._model = DynamicBicycle(friction=friction)
+        self._replay_model = _ReplayBicycle(friction)
         self._compensated = np.empty(6)
         self._covariance = np.diag(np.square([0.05, 0.05, 0.015, 0.10, 0.10, 0.02]))
         self.ekf = RacingEKF(self._model, np.zeros(6), self._covariance)

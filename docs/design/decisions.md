@@ -171,6 +171,208 @@ nonzero statuses separately. Divide by steps with recorded solver status,
 not planned episodes or steps. Report missing seeds separately; if there
 are no recorded statuses, leave the rate unavailable rather than zero.
 
+**D46 (Optional steering-lag model, off by default).** The prediction model turns the
+wheels instantly, but the plant has a 0.05 s lag and a 0.6 rad/s limit. With
+`steer_lag_s` and `steer_rate_max` set, the racing OCP plans the wheel angle at the end
+of each stage, ramps to it and limits its rate. `SafetyFilter` estimates the current
+angle from its own commands and converts planned angles back to commands. No angle
+sensor is assumed, and the actuator delay is not included in the estimate. With the
+option off, 400 random solves were byte-identical to the previous source.
+
+Diagnosis, not benchmark evidence: nine failing Hockenheim episodes with already-used
+seeds, one corner (3,690–3,950 m), speed held equal. Departures without and with the
+option were 9/9 and 0/9 at 7.5 m/s. With it, 1/9 left at 9 m/s, and 0/9 left at 7.5 m/s
+for lag ×0.5 or ×2 and rate ×0.7 or ×1.5. The solver still failed on 54–70% of corner
+steps at 7.5 m/s, so the option reduces departures but does not fix solver failures. Keep
+it off in published configurations until it is evaluated on fresh seeds.
+
+*Correction (2026-12-25):* the 0/9 at 7.5 m/s relied partly on those solver failures: 81% of
+corner steps followed a stored plan back towards the centreline. The failures come from
+the 1e-5 force-change weight, which lets iterates chatter at the 0.5 m terminal limit
+until the RTI budget runs out. A trial weight of 1e-3 cut failures to 7%, but all nine cars
+then crossed the edge, by at most 0.21 m (1.6–2.8 m without the option at 7.5 m/s). The
+lateral margin there is about 0.03 m. The trial weight is not in the source.
+
+*Fix (2026-12-25), still off by default:* with the option on, the force-change weight is now
+1e-3, and `lateral_margin_rate` (m/s) adds a back-off that grows with look-ahead time, up to
+85% of the room on each side. It starts at zero, since a margin at the current position
+would itself trigger the fallback. The existing tubes shrink along the horizon (0.025 m to
+0.002 m) while the measured open-loop lateral error grows (95th percentile 0.03 m at 0.02 s,
+0.47 m at 1.8 s). A rate of 0.5 m/s was chosen on Spielberg and Catalunya: it covers the 99th
+percentile of the shortfall, and 0.3 m/s still let one car over the edge.
+
+One development check with parameters fixed beforehand, on Hockenheim and Nürburgring with
+fresh seeds (master 3202), `M_full_quad`, five cars per track, one lap each driven in 12
+separately started pieces:
+
+| | Option off | Option on, 0.5 m/s |
+|---|---|---|
+| Cars that left the track or stopped for good | 7/10 | 0/10 |
+| Least room to the edge | off by up to 5.4 m | 0.03 m |
+| Solver failures, all steps (Hockenheim / Nürburgring) | 17.6% / 19.7% | 3.3% / 2.7% |
+
+The departure target was met; the solver target (below 0.5% of steps) was missed. The stored
+plan covered all but 5 of the 10,421 remaining failures; the terminal controller took those. Zero of 10 still allows a rate of
+up to 31% (95% Clopper-Pearson). This is not benchmark evidence: published configurations
+keep the option off until a full held-out run.
+
+*Correction and cause of the remaining failures (2026-12-25), no source change:* the ten
+cars above are five sampled vehicles, each driven on both tracks, with friction 0.75–1.10
+(the plant draws 0.65–1.15). They are not ten independent draws: zero of five vehicles
+allows a rate of up to 52%.
+
+The remaining failures were replayed from calibration laps (Spielberg and Catalunya, master
+3101). They are iterations cut short, not infeasible problems: the plan ends on the
+terminal limits and force overshoots between iterations. Many last iterates miss the 1e-8
+terminal tolerance by about 1e-7 m. Three trial changes, driven on the same four car-laps:
+
+| Trial | Status 2 | Status 4 | Steps in fallback |
+|---|---|---|---|
+| As committed | 2.82% | 0.06% | 10.9% |
+| Aim 0.1 mm inside the terminal box, dynamics residual 1e-4 | 1.42% | 0% | 7.0% |
+| The same plus Levenberg–Marquardt damping 1e-3 | 0.21% | 1.63% | 6.6% |
+
+The plan is still judged against the true terminal box. The status 4 steps with damping are
+almost all one car that spun in a 10 m radius bend and stopped. A spin also occurred with
+no added margin. Both cars had low friction (0.72 and 0.73), and the solver failed only once
+the car was sliding. This is a separate hazard, which better convergence does not address.
+
+**D47 (Plan for low grip, off by default).** Cars with friction near 0.65–0.75 could spin in
+bends of about 10 m radius. Four causes were separated on calibration cars (master 3101):
+
+- The prediction model assumed friction 0.95 and let braking and cornering each use all of
+  it. At friction 0.65, full braking leaves the rear axle about 2,300 N of cornering force;
+  the model assumed 5,400 N.
+- The estimator used the same tyres and lateral velocity is not measured, so it reported
+  0.2 m/s of slide when the car had 1.0 m/s.
+- Solves ran out of iterations in the bend (D46), which hands over to the terminal controller.
+- The terminal controller braked fully and steered fully at 7–8 m/s, which spins such a car.
+
+Setting `planning_friction` in a racing filter config (`acados_racing`, low-speed terminal
+set) gives the solver and estimator tyres with that friction and shared rear grip, and makes
+`CentrelineBrake` steer within 80% of the grip and brake with what cornering leaves over. The
+error tubes keep the nominal model, which their ensemble was trained around. The solver part
+applies whenever the steering-lag model is on: aim 0.1 mm inside the terminal limits, accept a
+dynamics residual of 1e-4, damping 1e-3. Plans are still judged on the true limits. With
+default settings, 400 solves, 200 terminal actions and 200 model steps are byte-identical to
+the previous source.
+
+Same six calibration cars, three bends, friction set to 0.65, 18 drives per row:
+
+| | Spun | Slid over 1 m/s |
+|---|---|---|
+| Before | 7 | 10 |
+| Terminal controller only | 7 | 10 |
+| Plan and solver | 2 | 10 |
+| Plan, solver and estimator | 2 | 2 |
+| Plan, estimator and terminal controller, no solver change | 1 | 1 |
+| All four | 0 | 0 |
+
+One validation run, fixed beforehand, with fresh cars (master 4404), `planning_friction` 0.65,
+`lateral_margin_rate` 0.5, and friction set to 0.65–0.75 in the tightest bends of four tracks,
+eight different vehicles per track:
+
+| | Before | With D47 |
+|---|---|---|
+| Cars that spun | 6/32 | 0/32 |
+| Cars that slid over 1 m/s | 15/32 | 1/32 |
+| Mean speed in the bends | 8.8 m/s | 8.2 m/s |
+| Iterations exhausted (status 2) | 5.4% | 10.2% |
+| QP failures (status 4), mostly after a spin | 8.8% | 0.7% |
+
+Zero of 32 allows a rate of up to 11% (95% Clopper-Pearson). The Catalunya and Spielberg bends
+were also used for tuning, with other cars.
+
+**The whole-lap part of the same validation missed its target (no spin, stop or departure).**
+Six more fresh
+cars, friction as drawn (0.67–1.15), one lap each in 12 pieces on Hockenheim or Nürburgring:
+before, two cars spun and stopped for good; with D47 none spun, but one left the track by
+0.63 m and stopped. Status 2 rose from 2.9% to 7.2% of steps. The departure was not a spin: ensemble
+certainty fell to 0.345 for one step, below the 0.35 threshold, and STOP brakes without
+steering, so the car went straight on in a bend and never recovered. Both the threshold and
+the zero-steer STOP predate this change; STOP also occurred in 3 of 64 bend drives before it
+and 1 of 64 with it. This is a separate open hazard. Solver failures rose and remain far above
+the 0.5% target: the low-grip problem is harder to converge. This is simulation evidence, not benchmark evidence: published
+configurations keep the option off.
+
+**D48 (Steer in STOP while the estimate is good, on with `planning_friction`).** STOP brakes
+without steering because its first causes are a stale or invalid estimate, where steering
+would be blind. It is also entered on low ensemble certainty, when the estimate is fine. In
+a bend the car then went straight on, the solver failed, and STOP never ended; this caused
+the D47 whole-lap departure.
+
+With `steer_in_stop`, STOP uses the terminal controller whenever the current estimate is
+fresh and valid, and is unchanged otherwise. `run_mc` sets it with `planning_friction`, whose
+grip limit makes steering while braking safe. The certainty threshold and the one-step trigger
+are unchanged: steering was enough, so the check was not weakened. Published configurations
+keep the straight STOP and therefore this hazard.
+
+Calibration (master 3101, three cars, three bends, friction 0.65 and 1.0) with certainty
+forced low in each bend for one step or 0.5 s: 29 of 36 drives left the track or stopped for
+good with the straight STOP, 0 of 36 with steering.
+
+One validation, fixed beforehand, with fresh cars (master 5505) and friction as drawn:
+
+| | Before | With D48 |
+|---|---|---|
+| Forced one-step dips in bends, cars that left the track or stopped for good | 16/16 | 0/16 |
+| Whole laps without forced dips, cars that spun, left the track or stopped | not run | 0/6 |
+
+STOP lasted at most 0.8 s in the forced cases. It did not occur in the six whole laps, so those
+check for regressions rather than for this fix; the D47 failure itself, rerun, stays on the
+track. Zero of 16 allows a rate of up to 21%, zero of 6 up to 46% (95% Clopper-Pearson).
+Status 2 is still 7.0% of steps against a 0.5% target. Simulation only, not benchmark evidence.
+
+**D49 (Fewer solver failures, an edge margin, and feedback while sliding; on with the steering
+lag).** All of it is active only with `steer_lag_s` and `steer_rate_max`. It replaces the solver
+settings of D47 (aim 0.1 mm inside the terminal limits, residual 1e-4, damping 1e-3).
+
+1. *Solver.* Plans often end in a corner of the terminal limits, where iterates kept landing
+   just outside. The solver now aims 1 cm inside, accepts a residual of 1e-2 and uses damping
+   0.1. Accepted plans are still full rollouts checked against the true limits.
+2. *Edge margin.* With fewer failures the driver could hold the car close to the edge.
+   `lateral_margin_m` (0.6 m unless set) is a fixed back-off from both edges.
+3. *Slip limit.* `rear_slip_max` (0.1 rad unless set) limits planned rear-axle slip, or allows
+   the present slip if that is larger. The terminal set ignores sideways speed, so plans could
+   slide and still pass.
+4. *Replay clock.* BACKUP_TAIL plays one stage per 0.02 s control step, although stages after
+   the tenth last 0.08 s, so the end of a plan ran four times too fast. With the steering lag a
+   stored plan is now played on its own clock.
+5. *Feedback while sliding.* While the estimated rear slip exceeds the limit, the terminal
+   controller drives (TERMINAL), even if a solve succeeds, and does not brake.
+
+Items 1 to 3 alone failed their validation (master 6606): 1 of 56 low-grip bend drives spun,
+against 0 of 56 at D48. Solves fail once the car slides; an old plan was then replayed for about
+0.6 s without feedback, and TERMINAL braked in mid-slide. In a playback with the exact vehicle
+the terminal controller saved that car if it took over early or did not brake. Correcting only
+the clock was worse (3 of 6 trial drives spun). Feedback only after failed solves was not
+enough either: a plan may slip as much as the car already does, so the driver's full throttle
+passed through. Hence items 4 and 5 together.
+
+One validation of all five, fixed beforehand, with fresh cars (master 7707),
+`planning_friction` 0.65 and `lateral_margin_rate` 0.5:
+
+| | D48 | With D49 |
+|---|---|---|
+| Low-grip bends (0.65): spun, left the track or stopped for good | 0/56 | 0/56 |
+| Same, more cars | not run | 0/56 |
+| Low-grip bends: over 1 m/s sideways | 7/56 | 0/56 (0/56 more cars) |
+| Whole-lap drives: spun, left the track or stopped for good | 0/72 | 0/72 |
+| Whole-lap drives: over 1 m/s sideways | 0/72 | 1/72 |
+| Forced certainty dips in bends: bad drives | not run | 0/16 |
+| Closest to the edge, bends / laps | 0.78 / 0.10 m | 0.68 / 0.68 m |
+| Mean speed, bends / laps | 8.77 / 9.00 m/s | 8.26 / 8.64 m/s |
+| Iterations exhausted (status 2), bends / laps | 10.87% / 6.69% | 2.64% / 0.84% |
+
+It passed. The one lap drive reached 1.05 m/s in a tight turn at 5.7 m/s with rear slip about
+0.05, so the tyres were not sliding. Zero of 112 allows a rate of up to 3.2%, zero of 72 up to
+5.0% (95% Clopper-Pearson), so a rare spin is not excluded. The cost is 4 to 6% of mean speed.
+Status 2 still misses the 0.5% target.
+
+Without the steering lag nothing changes, so published configurations keep the fast replay
+clock of item 4. The warm start and the plan shift also count by stage; they only affect
+the solver's starting guess and are unchanged. Simulation only, not benchmark evidence.
+
 ### D45 (proposed, owner decides): M6 coverage target
 
 The historical M6 results missed the 93.5–96.5% per-dimension gate:

@@ -146,3 +146,29 @@ def test_estimation_uses_sim_receipts_and_resets_history() -> None:
     assert estimation.tracker.tau_hat_s == estimation.tracker.tau_upper_s == 0.0
     assert replay_steps[-1] == 0
     np.testing.assert_array_equal(covariances[-2], covariances[0])
+
+
+def test_low_grip_estimator_sees_the_slide() -> None:
+    """A grip-0.65 car braking in a hard corner slides; nominal tyres hide most of it (D47)."""
+    pytest.importorskip("gymnasium")
+    from safefilter.estimation import RacingEKF
+    from safefilter.sim import PlantParams, RacingPlant
+    from safefilter.wrappers.safe_gym import RacingEstimation
+
+    plant = RacingPlant(PlantParams(friction=0.65))
+    errors = []
+    for friction in (None, 0.65):
+        state = np.array([0.0, 0.0, 0.0, 8.0, 0.0, 0.9, 0.25])
+        ekf = RacingEstimation(friction=friction).ekf
+        ekf = RacingEKF(ekf._model, state[:6], np.diag(np.square([0.05] * 6)))
+        error = 0.0
+        for _ in range(30):
+            command = np.array([-2500.0, 0.25])
+            for _ in range(10):
+                state = plant.step(state, command)
+            estimate, _ = ekf.step(command, state[[0, 1, 2, 3, 5]])
+            error = max(error, abs(estimate[4] - state[4]))
+        errors.append(error)
+    nominal, low_grip = errors
+    assert nominal > 0.3
+    assert low_grip < 0.5 * nominal

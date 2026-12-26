@@ -262,6 +262,51 @@ def test_racing_brakes_from_fresh_estimate_even_if_proposal_is_nonfinite():
     np.testing.assert_array_equal(result.u_safe, [-2500.0, 0.0])
 
 
+IN_A_BEND = np.array([0.0, 1.0, 0.0, 4.0, 0.0, 0.0])
+
+
+def stopped_filter(**options):
+    predictions = Predictions(4)
+    sf, backend = setup_filter(
+        modules=(build_tube(predictions, 3),), certainty_min=0.8, steer_in_stop=True, **options
+    )
+    sf.backup = CentrelineBrake(lambda _: 0.06, 2500.0, 0.45)
+    sf.reset(IN_A_BEND)
+    return sf, backend, predictions
+
+
+def test_low_certainty_stop_steers_through_the_bend_until_recovery():
+    sf, _, predictions = stopped_filter()
+    follow = sf.backup(IN_A_BEND)
+    assert follow[1] != 0.0
+    predictions.means[0, -1, 0] = 100
+    result = sf.filter(IN_A_BEND, np.zeros(2), monotonic())
+    assert (result.mode, result.reason) == (FilterMode.STOP, ReasonCode.LOW_CERTAINTY)
+    np.testing.assert_array_equal(result.u_safe, follow)
+    predictions.means[0, -1, 0] = 0
+    for _ in range(2):  # good solves that do not yet end STOP
+        result = sf.filter(IN_A_BEND, np.zeros(2), monotonic())
+        assert result.mode is FilterMode.STOP
+        np.testing.assert_array_equal(result.u_safe, follow)
+    assert sf.filter(IN_A_BEND, np.zeros(2), monotonic()).mode is FilterMode.NOMINAL
+
+
+@pytest.mark.parametrize("cause", ["stale", "nan"])
+def test_stop_never_steers_on_a_lost_estimate(cause):
+    sf, _, _ = stopped_filter()
+    lost = np.full(6, np.nan) if cause == "nan" else IN_A_BEND
+    age = 2 if cause == "stale" else 0
+    result = sf.filter(lost, np.zeros(2), monotonic() - age)
+    assert result.mode is FilterMode.STOP
+    np.testing.assert_array_equal(result.u_safe, [-2500.0, 0.0])
+    result = sf.filter(lost, np.zeros(2), monotonic() - age)
+    np.testing.assert_array_equal(result.u_safe, [0.0, 0.0])
+    # A fresh estimate returns while STOP still holds: steer again.
+    result = sf.filter(IN_A_BEND, np.zeros(2), monotonic())
+    assert result.mode is FilterMode.STOP
+    np.testing.assert_array_equal(result.u_safe, sf.backup(IN_A_BEND))
+
+
 @pytest.mark.parametrize("steps", [0, 1.5, float("nan")])
 def test_low_certainty_window_requires_a_positive_step_count(steps):
     with pytest.raises(ValueError, match="low_certainty_steps must"):

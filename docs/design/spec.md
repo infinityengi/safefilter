@@ -123,7 +123,7 @@ nan_detected=…)` selects STOP without solving. Recovery requires
 full filter-call deadline from entry to the supervision decision, including
 tightening and solve. The reported `solve_time_s` remains solve-only. For the racing
 and differential-drive controllers, STOP uses straight braking or zero
-Twist, respectively, instead of TERMINAL feedback (see §8).
+Twist, respectively, instead of TERMINAL feedback (see §8; D48 adds an option).
 
 The ROS 2 node uses the nominal PSF without ensemble, latency, or estimator
 tightening. The benchmark caller, not the filter, writes the `StepRecord`.
@@ -195,7 +195,7 @@ over ensemble members in the control loop. Log acados `time_tot` every step.
 | | Prediction model (inside OCP) | Simulated plant (ground truth) |
 |---|---|---|
 | Tyres | Pacejka (CasADi) | **Fiala brush, combined slip, longitudinal load transfer** |
-| Steering | ideal (lag optional state) | first-order lag 0.05 s + 0.6 rad/s rate limit |
+| Steering | ideal; optional lag and rate limit (D46) | first-order lag 0.05 s + 0.6 rad/s rate limit |
 | Integration | RK4, acados ERK (4 stages, 2 steps) | RK4 at **500 Hz** (10 sub-steps per 50 Hz tick) |
 | Low speed | kinematic blend | logistic blend to kinematic below **1.2 m/s** |
 | Delay | compensated by buffer replay | FIFO command buffer + jitter |
@@ -296,13 +296,14 @@ TERMINAL before it collapses).
 | Mode (tier) | Entered when | Action |
 |---|---|---|
 | NOMINAL (0) | solve status 0, slacks < tol, residual < tol, within deadline | apply `u*_0`, shift warm start |
-| BACKUP_TAIL (1) | status ≠ 0, deadline exceeded, residual or slack too large | replay the next stored input (shrinking horizon); re-solve next tick |
-| TERMINAL (2) | stored plan exhausted, or slack > 0.15 m | centreline LQR brake with friction-limited deceleration (diff drive: brake to stop) |
+| BACKUP_TAIL (1) | status ≠ 0, deadline exceeded, residual or slack too large | replay the next stored input (shrinking horizon), one stage per control step or, with the steering lag, on the plan's own clock (D49); re-solve next tick |
+| TERMINAL (2) | stored plan exhausted, slack > 0.15 m, or (steering lag only) estimated rear slip over its limit (D49) | centreline LQR brake with friction-limited deceleration (diff drive: brake to stop); no braking while the rear slips over the limit (D49) |
 | STOP (3) | nonfinite inputs or solver diagnostics, status 1, estimate older than limit, certainty < ξ_min for M steps | straight steering with bounded racing brake force; zero Twist for differential drive |
 
 Return to NOMINAL only after **K consecutive successful solves** (`recover_after_k_solves`).
 STOP keeps its emergency command during those recovery ticks. Racing reuses the
-standstill damping from D43 without the terminal controller's centreline steering.
+standstill damping from D43 without the terminal controller's centreline steering,
+unless `steer_in_stop` is set and the current estimate is fresh and valid (D48).
 It can use the last trusted estimate for one emergency command if the current
 estimate is invalid or stale. Before a trusted estimate or during continued
 estimate loss it commands zero force and zero steering rather than hold a signed
@@ -311,7 +312,8 @@ physical stop without a usable estimate. The ROS freshness watchdog is separate:
 it publishes zero Twist and requests a filter reset; a filter STOP by itself
 does not reset recovery history.
 
-`BACKUP_TAIL` replays stored inputs; no feedback term is implemented.
+`BACKUP_TAIL` replays stored inputs; no feedback term is implemented. Without the steering
+lag, stages of 0.08 s are replayed in 0.02 s steps, four times too fast (D49).
 
 Callers can record transitions using `ReasonCode`. acados v0.6.1 status codes (verified): 0 success,
 1 NaN detected, 2 max iter, 3 min step, 4 QP failure, 5 ready (not solved), 6 unbounded,

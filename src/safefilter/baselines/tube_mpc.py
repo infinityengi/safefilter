@@ -80,6 +80,8 @@ class TubeMpc(SafetyFilter):
         build_dir: Path | None = None,
     ) -> None:
         config = config if config is not None else FilterConfig()
+        if config.steer_rate_max is not None:
+            raise ValueError("tube MPC does not support the steering lag model")
         if not isfinite(disturbance_bound_m) or disturbance_bound_m < 0:
             raise ValueError("disturbance_bound_m must be finite and nonnegative")
         if not isfinite(min_clearance_m) or min_clearance_m <= 0:
