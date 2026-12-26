@@ -133,3 +133,26 @@ def test_friction_limit_keeps_full_braking_on_a_straight():
 def test_friction_limit_must_be_positive():
     with pytest.raises(ValueError, match="friction"):
         CentrelineBrake(lambda _: 0.0, 2500.0, 0.45, friction=0.0)
+
+
+def test_brake_is_released_while_the_rear_slides() -> None:
+    """Braking takes grip from the sliding axle: it turned a catchable slide into a spin (D49)."""
+    kwargs = {"curvature_at": lambda _: 0.0, "brake_force_n": 2500.0, "steer_limit_rad": 0.45}
+    plain = CentrelineBrake(**kwargs, friction=0.65)
+    brake = CentrelineBrake(**kwargs, friction=0.65, rear_slip_max=0.1)
+    grips = np.array([0.0, 0.5, 0.1, 7.5, 0.7, 0.0])
+    slides = np.array([0.0, 0.5, 0.1, 7.5, 0.9, 0.0])
+    np.testing.assert_array_equal(brake(grips), plain(grips))
+    np.testing.assert_array_equal(brake(slides), [0.0, plain(slides)[1]])
+    assert plain(slides)[0] < 0.0
+
+
+def test_brake_is_applied_at_low_speed_even_when_moving_sideways() -> None:
+    brake = CentrelineBrake(lambda _: 0.0, 2500.0, 0.45, friction=0.65, rear_slip_max=0.1)
+    assert brake(np.array([0.0, 0.0, 0.0, 1.0, 0.9, 0.0]))[0] < 0.0
+
+
+@pytest.mark.parametrize("limit", [0.0, -0.1, np.nan, np.inf])
+def test_brake_slip_limit_must_be_finite_and_positive(limit: float) -> None:
+    with pytest.raises(ValueError, match="rear slip limit"):
+        CentrelineBrake(lambda _: 0.0, 2500.0, 0.45, rear_slip_max=limit)

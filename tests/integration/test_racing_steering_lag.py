@@ -21,11 +21,17 @@ STEPS = FilterConfig(n_fine=10, dt_coarse=0.08).time_steps
 PARAMS = np.tile([0.0, 3.9, 3.9], (31, 1))
 
 
-def make(tmp_path: Path, **options: float) -> AcadosRacingBackend:
+def make(tmp_path: Path, friction: float | None = None, **options: float) -> AcadosRacingBackend:
     config = FilterConfig(n_fine=10, dt_coarse=0.08, soft_speed_cap_mps=9.2, **options)  # type: ignore[arg-type]
     terminal = LowSpeedTerminalSet(6.5, 0.5, 0.35, mu_min=0.7, kappa_max=0.16)
     return AcadosRacingBackend(
-        FrenetBicycle(), TrackCorridor(1.8), terminal, LOWER, UPPER, config, build_dir=tmp_path
+        FrenetBicycle(friction=friction),
+        TrackCorridor(1.8),
+        terminal,
+        LOWER,
+        UPPER,
+        config,
+        build_dir=tmp_path,
     )
 
 
@@ -147,6 +153,103 @@ def test_plan_just_outside_the_terminal_limit_converges(
     end = states[-1, 1:4]
     assert (np.abs(end[:2]) <= np.array([0.5, 0.35]) + 1e-8).all()
     assert end[2] <= 6.5 + 1e-8
+
+
+@pytest.fixture(scope="module")
+def low_grip_solver(tmp_path_factory: pytest.TempPathFactory) -> AcadosRacingBackend:
+    return make(tmp_path_factory.mktemp("low_grip"), friction=0.65, **LAG)
+
+
+@pytest.mark.parametrize(
+    ("x", "u_plan", "wheel", "widths", "curvature"),
+    [
+        ([0.0, 2.77, 0.02, 7.42, -0.06, -0.07], [3020.0, -0.041], -0.053, [5.1, 5.3], -0.009),
+        ([0.0, 0.36, 0.44, 8.04, -0.13, -0.64], [4360.0, -0.235], -0.247, [5.0, 5.4], -0.033),
+        ([0.0, -2.85, 0.13, 8.12, 0.39, 0.69], [4930.0, 0.223], 0.235, [8.2, 7.9], 0.072),
+        ([0.0, 3.13, 0.04, 9.2, -0.1, -0.07], [3170.0, -0.021], -0.033, [5.1, 5.5], -0.012),
+    ],
+)
+def test_low_grip_plan_on_the_terminal_limit_converges(
+    low_grip_solver: AcadosRacingBackend,
+    x: list[float],
+    u_plan: list[float],
+    wheel: float,
+    widths: list[float],
+    curvature: float,
+) -> None:
+    """Rounded from recorded low-grip solves that hopped around the terminal corner (D49)."""
+    low_grip_solver.reset_warm_start()
+    low_grip_solver.wheel_angle = wheel
+    params = np.tile([curvature, *widths], (31, 1))
+    start = np.array(x)
+    status, states, inputs = low_grip_solver.solve(
+        start, np.array(u_plan), np.zeros((31, 2)), params
+    )
+    assert status == 0
+    assert low_grip_solver.max_slack <= 1e-6
+    end = states[-1, 1:4]
+    assert (np.abs(end[:2]) <= np.array([0.5, 0.35]) + 1e-8).all()
+    assert end[2] <= 6.5 + 1e-8
+    # The looser settling test must not loosen the dynamics: replay the plan on the model.
+    model, state, angle = FrenetBicycle(curvature, friction=0.65), start, wheel
+    for (force, target), dt, planned in zip(inputs, STEPS, states[1:], strict=True):
+        assert abs(target - angle) <= 0.6 * dt + 1e-6
+        for j in range(20):
+            wheel_now = angle + (target - angle) * (j + 0.5) / 20
+            state = model.step(state, np.array([force, wheel_now]), dt / 20)
+        angle = target
+        assert abs(state[1] - planned[1]) < 0.01
+
+
+def rear_slip(states: FloatArray) -> FloatArray:
+    return np.abs(states[:, 4] - 1.45 * states[:, 5]) / (states[:, 3] + 0.5)
+
+
+# Rounded from recorded drives where the solver used to accept a plan that slid.
+SLIDING = [
+    ([0.0, 2.9, -0.33, 9.25, 0.28, 0.34], [4620.0, 0.119], 0.12, [6.0, 5.0], 0.074),
+    ([0.0, -0.62, -0.3, 9.22, 0.24, 0.3], [3850.0, 0.086], 0.098, [6.8, 6.8], 0.016),
+    ([0.0, 3.31, -0.24, 9.27, 0.22, 0.24], [4670.0, 0.098], 0.086, [5.8, 5.1], 0.06),
+    ([0.0, -2.37, -0.13, 9.25, 0.22, 0.32], [1790.0, 0.104], 0.116, [7.1, 6.9], 0.003),
+]
+
+
+@pytest.mark.parametrize(("x", "u_plan", "wheel", "widths", "curvature"), SLIDING)
+def test_low_grip_plan_does_not_slide(
+    low_grip_solver: AcadosRacingBackend,
+    x: list[float],
+    u_plan: list[float],
+    wheel: float,
+    widths: list[float],
+    curvature: float,
+) -> None:
+    """The terminal box ignores sideways speed, so only this limit stops a slide (D49)."""
+    low_grip_solver.reset_warm_start()
+    low_grip_solver.wheel_angle = wheel
+    status, states, _ = low_grip_solver.solve(
+        np.array(x), np.array(u_plan), np.zeros((31, 2)), np.tile([curvature, *widths], (31, 1))
+    )
+    assert status == 0
+    assert low_grip_solver.max_slack <= 1e-6
+    assert rear_slip(states[1:]).max() <= 0.105
+
+
+def test_a_car_already_sliding_gets_a_plan_that_slides_no_more(
+    low_grip_solver: AcadosRacingBackend,
+) -> None:
+    """No plan can get such a car under the limit at once, so demanding that finds none."""
+    x = np.array([0.0, 0.0, 0.05, 8.0, -0.5, 0.6])
+    slip_now = rear_slip(x[None])[0]
+    assert slip_now > 0.15
+    low_grip_solver.reset_warm_start()
+    low_grip_solver.wheel_angle = 0.05
+    status, states, _ = low_grip_solver.solve(
+        x, np.array([3000.0, 0.06]), np.zeros((31, 2)), PARAMS
+    )
+    assert status == 0
+    assert rear_slip(states[1:]).max() <= slip_now + 0.005
+    # The next solve starts below the limit and must use the ordinary one again.
+    test_low_grip_plan_does_not_slide(low_grip_solver, *SLIDING[0])
 
 
 def test_default_solver_has_no_wheel_angle(tmp_path: Path) -> None:

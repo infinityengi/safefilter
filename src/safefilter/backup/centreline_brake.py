@@ -6,7 +6,7 @@ from math import atan, isfinite, pi, sqrt
 
 import numpy as np
 
-from safefilter.models.kinematic_bicycle import _FRONT_AXLE_M, _REAR_AXLE_M
+from safefilter.models.kinematic_bicycle import _FRONT_AXLE_M, _REAR_AXLE_M, _rear_slip
 from safefilter.types import FloatArray
 
 _STOP_SPEED_EPS = 1e-3
@@ -32,12 +32,16 @@ class CentrelineBrake:
     spins the car. With ``friction`` set, ordinary calls limit steering to 80% of the
     cornering that friction allows and brake only with what the measured cornering
     leaves over. ``emergency_stop`` does not steer and keeps the full force.
+
+    With ``rear_slip_max`` (rad), ordinary calls also release the brakes while the rear
+    axle slips more than that, so that all of its grip can catch the slide.
     """
 
     curvature_at: Callable[[float], float]
     brake_force_n: float
     steer_limit_rad: float
     friction: float | None = None
+    rear_slip_max: float | None = None
 
     def __post_init__(self) -> None:
         """Validate the braking and steering limits."""
@@ -47,6 +51,10 @@ class CentrelineBrake:
             raise ValueError("steering limit must be between zero and pi/2")
         if self.friction is not None and (not isfinite(self.friction) or self.friction <= 0):
             raise ValueError("friction must be finite and positive")
+        if self.rear_slip_max is not None and not (
+            isfinite(self.rear_slip_max) and self.rear_slip_max > 0
+        ):
+            raise ValueError("rear slip limit must be finite and positive")
 
     def emergency_stop(self, x: FloatArray | None) -> FloatArray:
         """Brake straight; without a usable speed, do not apply signed force."""
@@ -80,4 +88,10 @@ class CentrelineBrake:
             straight /= 1 + self.friction * _CG_HEIGHT_M / _WHEELBASE_M  # load shifts forward
             action[0] = max(action[0], -straight * sqrt(1 - cornering**2))
         action[1] = min(limit, max(-limit, steer))
+        if (
+            self.rear_slip_max is not None
+            and vx > _BLEND_SPEED_MPS
+            and abs(_rear_slip(*x[3:])) > self.rear_slip_max
+        ):
+            action[0] = 0.0
         return action

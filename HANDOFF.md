@@ -1,5 +1,5 @@
 # SafeFilter handoff
-Updated: 2026-12-25 | HEAD: see git log | Tree: clean
+Updated: 2026-12-26 | HEAD: the D49 commit on `feat/steering-lag-model` (not pushed) | Tree: clean
 Plan: `docs/roadmap/EXECUTION_PLAN.md` (ledger is the state)
 
 ## Last session
@@ -43,7 +43,13 @@ Plan: `docs/roadmap/EXECUTION_PLAN.md` (ledger is the state)
   Do not retune on master 5505.
 - Background to D47: low-friction cars (about 0.72) can spin in ~10 m radius bends and never
   recover, 1 of 4 calibration car-laps with that trial. See D46.
-- Next: cut the 7% of steps where the solver runs out of iterations, then a held-out CLAIX run.
+- D49, on with the steering-lag option: solver change, 0.6 m edge margin, rear slip limit, replay on the plan's own
+  clock, and terminal feedback without braking while the rear slides. The first three alone failed on master 6606 (1/56
+  bend drives spun). All five passed on master 7707: 0/112 low-grip bend drives, 0/72 lap drives and 0/16 forced-dip
+  drives bad; closest to the edge 0.68 m. Status 2 is 2.6% in bends and 0.8% on laps (target 0.5%). Speed is 4-6%
+  lower. Do not retune on masters 6606 and 7707.
+- Published configurations still replay 0.08 s stages in 0.02 s steps (BACKUP_TAIL). Fixing only that made more cars
+  spin; changing it there is an owner decision, since it changes published behaviour.
 - Local data was moved out of `runs/` into the owner's archive folder
   `safefilter-archive-2026-12-24` (next to the repo). Its README has restore steps
   for the CLAIX evidence, policies, ensemble and Gazebo runs.

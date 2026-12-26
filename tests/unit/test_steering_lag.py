@@ -9,6 +9,7 @@ from tests.unit.test_ensemble_tube import LinearCar
 from safefilter import FilterConfig, FilterMode, SafetyFilter
 from safefilter.models import SteeringActuator
 from safefilter.sim.plant import RacingPlant
+from safefilter.types import ReasonCode
 
 LAG_S, RATE = 0.05, 0.6
 DT = 0.02
@@ -77,6 +78,35 @@ def test_margin_rate_needs_the_steering_lag_model() -> None:
         FilterConfig(lateral_margin_rate=0.1)
 
 
+@pytest.mark.parametrize("margin", [-0.1, float("nan"), float("inf")])
+def test_fixed_margin_must_be_finite_and_nonnegative(margin: float) -> None:
+    with pytest.raises(ValueError, match="lateral_margin_m must"):
+        FilterConfig(steer_lag_s=LAG_S, steer_rate_max=RATE, lateral_margin_m=margin)
+
+
+def test_fixed_margin_needs_the_steering_lag_model() -> None:
+    with pytest.raises(ValueError, match="lateral_margin_m needs"):
+        FilterConfig(lateral_margin_m=0.1)
+
+
+@pytest.mark.parametrize("limit", [0.0, -0.1, float("nan"), float("inf")])
+def test_rear_slip_limit_must_be_finite_and_positive(limit: float) -> None:
+    with pytest.raises(ValueError, match="rear_slip_max must"):
+        FilterConfig(steer_lag_s=LAG_S, steer_rate_max=RATE, rear_slip_max=limit)
+
+
+def test_rear_slip_limit_needs_the_steering_lag_model() -> None:
+    with pytest.raises(ValueError, match="rear_slip_max needs"):
+        FilterConfig(rear_slip_max=0.1)
+
+
+def test_rear_slip_is_limited_by_default_only_with_the_lag_model() -> None:
+    lag = {"steer_lag_s": LAG_S, "steer_rate_max": RATE}
+    assert FilterConfig().rear_slip_limit is None
+    assert FilterConfig(**lag).rear_slip_limit == 0.1
+    assert FilterConfig(**lag, rear_slip_max=0.2).rear_slip_limit == 0.2
+
+
 class WheelBackend:
     """Return a chosen plan, recording what the filter asked for."""
 
@@ -102,7 +132,9 @@ class WheelBackend:
         return self.status, self.states, self.inputs
 
 
-def lag_filter(margin_rate: float = 0.0) -> tuple[SafetyFilter, WheelBackend]:
+def lag_filter(
+    margin_rate: float = 0.0, margin_m: float | None = 0.0
+) -> tuple[SafetyFilter, WheelBackend]:
     config = FilterConfig(
         horizon=3,
         n_fine=2,
@@ -111,6 +143,7 @@ def lag_filter(margin_rate: float = 0.0) -> tuple[SafetyFilter, WheelBackend]:
         steer_lag_s=LAG_S,
         steer_rate_max=RATE,
         lateral_margin_rate=margin_rate,
+        lateral_margin_m=margin_m,
     )
     backend = WheelBackend(3)
     return SafetyFilter(LinearCar(), backend, lambda x: np.zeros(2), (), config), backend
@@ -152,6 +185,62 @@ def test_stored_plan_is_also_converted_to_commands() -> None:
     result = step(sf, 0.4)
     assert result.mode is FilterMode.BACKUP_TAIL
     assert plant_wheel(0.0, result.u_safe[1]) == pytest.approx(0.006, abs=1e-4)
+
+
+def test_stored_plan_is_replayed_at_its_own_speed() -> None:
+    """The last stage lasts 0.08 s, so it covers four control steps and turns the wheels evenly."""
+    sf, backend = lag_filter()
+    backend.inputs[1:] = [[20.0, 0.004], [30.0, 0.012]]
+    step(sf, 0.0)
+    backend.status = 2
+    angle, forces, angles = 0.0, [], []
+    for _ in range(5):
+        result = step(sf, 0.4)
+        assert result.mode is FilterMode.BACKUP_TAIL
+        angle = plant_wheel(angle, result.u_safe[1])
+        forces.append(result.u_safe[0])
+        angles.append(angle)
+    assert forces == [20.0, 30.0, 30.0, 30.0, 30.0]
+    assert angles == pytest.approx([0.004, 0.006, 0.008, 0.010, 0.012], abs=2e-4)
+    assert step(sf, 0.4).reason is ReasonCode.PLAN_EXHAUSTED
+
+
+def test_plan_replay_without_the_lag_model_is_unchanged() -> None:
+    """Published runs without the lag model play one stage per control step (D49)."""
+    config = FilterConfig(horizon=3, n_fine=2, dt_coarse=0.08, max_estimate_age_s=1)
+    backend = WheelBackend(3)
+    sf = SafetyFilter(LinearCar(), backend, lambda x: np.zeros(2), (), config)
+    backend.inputs[1:] = [[20.0, 0.004], [30.0, 0.012]]
+    step(sf, 0.0)
+    backend.status = 2
+    np.testing.assert_array_equal(step(sf, 0.4).u_safe, [20.0, 0.004])
+    np.testing.assert_array_equal(step(sf, 0.4).u_safe, [30.0, 0.012])
+    assert step(sf, 0.4).mode is FilterMode.TERMINAL
+
+
+@pytest.mark.parametrize(
+    ("vy", "mode"),
+    [(0.7, FilterMode.BACKUP_TAIL), (0.9, FilterMode.TERMINAL), (-0.9, FilterMode.TERMINAL)],
+)
+def test_sliding_car_gets_feedback_instead_of_a_stored_plan(vy: float, mode: FilterMode) -> None:
+    """Replaying a plan made before the slide let it grow into a spin (D49)."""
+    sf, backend = lag_filter()
+    step(sf, 0.0)
+    backend.status = 4
+    x = np.array([0.0, 0.0, 0.0, 7.5, vy, 0.0])  # rear slip vy / 8 against the limit of 0.1
+    assert sf.filter(x, np.zeros(2), monotonic()).mode is mode
+
+
+def test_sliding_car_gets_feedback_even_when_a_plan_is_found() -> None:
+    """Plans may slip as much as the car does, so each one could pass on more throttle (D49)."""
+    sf, _ = lag_filter()
+    slides, grips = (np.array([0.0, 0.0, 0.0, 7.5, vy, 0.0]) for vy in (0.9, 0.7))
+    driver = np.array([3000.0, 0.0])
+    result = sf.filter(slides, driver, monotonic())
+    assert (result.mode, result.solver_status) == (FilterMode.TERMINAL, 0)
+    np.testing.assert_array_equal(result.u_safe, np.zeros(2))
+    modes = [sf.filter(grips, driver, monotonic()).mode for _ in range(3)]
+    assert modes == [FilterMode.TERMINAL, FilterMode.TERMINAL, FilterMode.NOMINAL]
 
 
 def test_issued_commands_stay_inside_the_steering_limits() -> None:
@@ -238,7 +327,21 @@ def test_growing_margin_never_reduces_a_larger_margin() -> None:
     np.testing.assert_allclose(backend.seen_margins, 0.3)
 
 
-def test_margins_are_untouched_by_default() -> None:
+def test_cars_keep_off_the_edge_by_default_with_the_lag_model() -> None:
+    """The solver settles often enough with this model to hold a car right at the edge (D49)."""
+    sf, backend = lag_filter(margin_rate=0.5, margin_m=None)
+    step_on_road(sf, half_width=4.0, margin=0.1)
+    expected = 0.1 + 0.6 + 0.5 * np.array([0.0, 0.02, 0.04, 0.12])
+    np.testing.assert_allclose(backend.seen_margins, np.column_stack([expected, expected]))
+
+
+def test_fixed_margin_leaves_room_on_a_narrow_road() -> None:
+    sf, backend = lag_filter(margin_m=5.0)
+    step_on_road(sf, half_width=2.0, margin=0.1)
+    np.testing.assert_allclose(backend.seen_margins, 0.85 * (2.0 - 0.9))
+
+
+def test_margins_are_untouched_when_both_are_zero() -> None:
     sf, backend = lag_filter()
     step_on_road(sf, half_width=4.0, margin=0.1)
     np.testing.assert_array_equal(backend.seen_margins, np.full((4, 2), 0.1))

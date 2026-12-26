@@ -28,9 +28,15 @@ def test_steering_lag_is_off_unless_configured(monkeypatch):
     base = {"deadline_s": 1.0, "max_estimate_age_s": 1.0}
     assert _mpc_config(OmegaConf.create(base)).steer_lag_s is None
     assert _mpc_config(OmegaConf.create(base)).lateral_margin_rate == 0.0
+    assert _mpc_config(OmegaConf.create(base)).lateral_margin_m is None
     lag = {"steer_lag_s": 0.05, "steer_rate_max": 0.6, "lateral_margin_rate": 0.2}
     cfg = _mpc_config(OmegaConf.create({**base, **lag}))
     assert (cfg.steer_lag_s, cfg.steer_rate_max, cfg.lateral_margin_rate) == (0.05, 0.6, 0.2)
+    cfg = _mpc_config(OmegaConf.create({**base, **lag, "lateral_margin_m": 0.3}))
+    assert cfg.lateral_margin_m == 0.3
+    assert _mpc_config(OmegaConf.create(base)).rear_slip_max is None
+    cfg = _mpc_config(OmegaConf.create({**base, **lag, "rear_slip_max": 0.2}))
+    assert cfg.rear_slip_max == 0.2
 
 
 LOW_GRIP = {
@@ -82,6 +88,27 @@ def test_planning_friction_reaches_the_solver_and_the_terminal_controller(monkey
     assert built["brake"].friction == 0.65
     # Steering while braking in STOP is only safe with that grip limit.
     assert built["config"].steer_in_stop
+    assert built["brake"].rear_slip_max is None
+
+
+def test_terminal_controller_releases_the_brake_at_the_planned_slip_limit(monkeypatch):
+    pytest.importorskip("gymnasium")
+    monkeypatch.syspath_prepend("benchmarks")
+    import run_mc
+    from omegaconf import OmegaConf
+
+    class StopError(Exception):
+        pass
+
+    def stop(*args, **kwargs):
+        raise StopError(kwargs)
+
+    monkeypatch.setattr(run_mc, "CentrelineBrake", stop)
+    track = SimpleNamespace(curvature=lambda _: 0.0)
+    lag = {"steer_lag_s": 0.05, "steer_rate_max": 0.6}
+    with pytest.raises(StopError) as built:
+        run_mc._make_filter(OmegaConf.create(LOW_GRIP | lag), SimpleNamespace(track=track), 1.8)
+    assert built.value.args[0]["rear_slip_max"] == 0.1
     assert not run_mc._mpc_config(OmegaConf.create(LOW_GRIP)).steer_in_stop
 
 

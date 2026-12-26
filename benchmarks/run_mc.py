@@ -87,6 +87,8 @@ def _mpc_config(cfg: DictConfig) -> FilterConfig:
         steer_lag_s=cfg.get("steer_lag_s", defaults.steer_lag_s),
         steer_rate_max=cfg.get("steer_rate_max", defaults.steer_rate_max),
         lateral_margin_rate=cfg.get("lateral_margin_rate", defaults.lateral_margin_rate),
+        lateral_margin_m=cfg.get("lateral_margin_m", defaults.lateral_margin_m),
+        rear_slip_max=cfg.get("rear_slip_max", defaults.rear_slip_max),
     )
 
 
@@ -379,7 +381,13 @@ def _make_filter(
     terminal = LowSpeedTerminalSet(**cfg.terminal)
     friction = _planning_friction(cfg)
     config = replace(config, steer_in_stop=friction is not None)
-    backup = CentrelineBrake(env.track.curvature, -lower[0], upper[1], friction=friction)
+    backup = CentrelineBrake(
+        env.track.curvature,
+        -lower[0],
+        upper[1],
+        friction=friction,
+        rear_slip_max=config.rear_slip_limit,
+    )
     if cfg.backend == "tube_mpc":
         return TubeMpc(
             model,

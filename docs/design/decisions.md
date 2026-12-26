@@ -323,6 +323,56 @@ check for regressions rather than for this fix; the D47 failure itself, rerun, s
 track. Zero of 16 allows a rate of up to 21%, zero of 6 up to 46% (95% Clopper-Pearson).
 Status 2 is still 7.0% of steps against a 0.5% target. Simulation only, not benchmark evidence.
 
+**D49 (Fewer solver failures, an edge margin, and feedback while sliding; on with the steering
+lag).** All of it is active only with `steer_lag_s` and `steer_rate_max`. It replaces the solver
+settings of D47 (aim 0.1 mm inside the terminal limits, residual 1e-4, damping 1e-3).
+
+1. *Solver.* Plans often end in a corner of the terminal limits, where iterates kept landing
+   just outside. The solver now aims 1 cm inside, accepts a residual of 1e-2 and uses damping
+   0.1. Accepted plans are still full rollouts checked against the true limits.
+2. *Edge margin.* With fewer failures the driver could hold the car close to the edge.
+   `lateral_margin_m` (0.6 m unless set) is a fixed back-off from both edges.
+3. *Slip limit.* `rear_slip_max` (0.1 rad unless set) limits planned rear-axle slip, or allows
+   the present slip if that is larger. The terminal set ignores sideways speed, so plans could
+   slide and still pass.
+4. *Replay clock.* BACKUP_TAIL plays one stage per 0.02 s control step, although stages after
+   the tenth last 0.08 s, so the end of a plan ran four times too fast. With the steering lag a
+   stored plan is now played on its own clock.
+5. *Feedback while sliding.* While the estimated rear slip exceeds the limit, the terminal
+   controller drives (TERMINAL), even if a solve succeeds, and does not brake.
+
+Items 1 to 3 alone failed their validation (master 6606): 1 of 56 low-grip bend drives spun,
+against 0 of 56 at D48. Solves fail once the car slides; an old plan was then replayed for about
+0.6 s without feedback, and TERMINAL braked in mid-slide. In a playback with the exact vehicle
+the terminal controller saved that car if it took over early or did not brake. Correcting only
+the clock was worse (3 of 6 trial drives spun). Feedback only after failed solves was not
+enough either: a plan may slip as much as the car already does, so the driver's full throttle
+passed through. Hence items 4 and 5 together.
+
+One validation of all five, fixed beforehand, with fresh cars (master 7707),
+`planning_friction` 0.65 and `lateral_margin_rate` 0.5:
+
+| | D48 | With D49 |
+|---|---|---|
+| Low-grip bends (0.65): spun, left the track or stopped for good | 0/56 | 0/56 |
+| Same, more cars | not run | 0/56 |
+| Low-grip bends: over 1 m/s sideways | 7/56 | 0/56 (0/56 more cars) |
+| Whole-lap drives: spun, left the track or stopped for good | 0/72 | 0/72 |
+| Whole-lap drives: over 1 m/s sideways | 0/72 | 1/72 |
+| Forced certainty dips in bends: bad drives | not run | 0/16 |
+| Closest to the edge, bends / laps | 0.78 / 0.10 m | 0.68 / 0.68 m |
+| Mean speed, bends / laps | 8.77 / 9.00 m/s | 8.26 / 8.64 m/s |
+| Iterations exhausted (status 2), bends / laps | 10.87% / 6.69% | 2.64% / 0.84% |
+
+It passed. The one lap drive reached 1.05 m/s in a tight turn at 5.7 m/s with rear slip about
+0.05, so the tyres were not sliding. Zero of 112 allows a rate of up to 3.2%, zero of 72 up to
+5.0% (95% Clopper-Pearson), so a rare spin is not excluded. The cost is 4 to 6% of mean speed.
+Status 2 still misses the 0.5% target.
+
+Without the steering lag nothing changes, so published configurations keep the fast replay
+clock of item 4. The warm start and the plan shift also count by stage; they only affect
+the solver's starting guess and are unchanged. Simulation only, not benchmark evidence.
+
 ### D45 (proposed, owner decides): M6 coverage target
 
 The historical M6 results missed the 93.5–96.5% per-dimension gate:

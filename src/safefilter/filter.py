@@ -10,6 +10,7 @@ import numpy as np
 
 from safefilter.backup import BackupSupervisor
 from safefilter.config import FilterConfig
+from safefilter.models.kinematic_bicycle import _rear_slip
 from safefilter.models.steering import SteeringActuator
 from safefilter.tightening import (
     ConstantSchedule,
@@ -122,9 +123,10 @@ class SafetyFilter:
         self._gradients = np.broadcast_to(rows, (N + 1, nc, nx))
         self._lateral_cap = np.empty_like(self._margins)
         self._growth: FloatArray | None = None
-        if self.config.lateral_margin_rate > 0:
+        if self.config.lateral_margin_rate > 0 or self.config.edge_margin_m > 0:
             look_ahead = np.concatenate(([0.0], np.cumsum(self.config.time_steps)))
-            self._growth = self.config.lateral_margin_rate * look_ahead[:, None]
+            growing = self.config.lateral_margin_rate * look_ahead[:, None]
+            self._growth = self.config.edge_margin_m + growing
         self._trusted_states = np.empty((N + 1, nx))
         self._shift_x = np.empty_like(self._trusted_states)
         self._shift_u = np.empty((N, nu))
@@ -137,6 +139,8 @@ class SafetyFilter:
         self._emergency_estimate_available = False
         self._plan = np.empty((N, nu))
         self._next = N
+        self._stage_ends = np.cumsum(self.config.time_steps)
+        self._plan_age_steps = 0  # control steps already played from the stored plan
         self._supervisor = self._new_supervisor()
 
     def _new_supervisor(self) -> BackupSupervisor:
@@ -187,6 +191,31 @@ class SafetyFilter:
         else:
             command = self._steering.command_for(float(planned[1]), self.config.time_steps[0])
         return np.array([planned[0], min(max(command, lower), upper)])
+
+    def _stored_input(self) -> FloatArray:
+        """Take the next control step from the stored plan and move on.
+
+        With a steering-lag model, stages are played for as long as they last in the plan,
+        and the wheel angle moves evenly between their ends. Otherwise each control step
+        plays one stage, so coarse stages pass too quickly: published results used this.
+        """
+        if self._steering is None:
+            action: FloatArray = self._plan[self._next]
+            self._next += 1
+            return action
+        dt, ends = self.config.time_steps[0], self._stage_ends
+        self._plan_age_steps += 1
+        now = self._plan_age_steps * dt  # at the end of this control step
+        i = self._next
+        steer = np.interp(now, ends[i - 1 : i + 1], self._plan[i - 1 : i + 1, 1])
+        action = np.array([self._plan[i, 0], steer])
+        self._next = int(np.searchsorted(ends, now + dt - 1e-9))
+        return action
+
+    def _sliding(self, x: FloatArray) -> bool:
+        """Whether the rear axle slips beyond the limit that plans must keep."""
+        limit = self.config.rear_slip_limit
+        return self._racing and limit is not None and abs(_rear_slip(*x[3:])) > limit
 
     def _shift_plan(self, x: FloatArray, u: FloatArray) -> None:
         if not self._have_plan:
@@ -270,7 +299,7 @@ class SafetyFilter:
         np.multiply(self._lateral_cap, 0.85, out=self._lateral_cap)
 
     def _grow(self, margins: FloatArray, params: FloatArray) -> FloatArray:
-        """Widen margins with look-ahead time, without shrinking any that exceed the cap."""
+        """Add the fixed and growing back-offs, without shrinking margins that exceed the cap."""
         assert self._growth is not None
         self._set_lateral_cap(params)
         return np.maximum(margins, np.minimum(margins + self._growth, self._lateral_cap))
@@ -311,8 +340,10 @@ class SafetyFilter:
         With a steering-lag model, the plan holds wheel angles. The filter estimates the
         current angle from the commands it issued, one per first shooting step, starting
         from straight wheels at reset. ``u_plan`` and ``u_safe`` remain steering commands.
-        ``lateral_margin_rate`` then adds to the combined racing margins, up to 85% of the
-        room on each side.
+        ``lateral_margin_m`` and ``lateral_margin_rate`` then add to the combined racing
+        margins, up to 85% of the room on each side. While the rear axle slips more than
+        ``rear_slip_limit``, ``backup`` drives (mode TERMINAL, reason PLAN_EXHAUSTED), also
+        if the solver finds a plan; it should then not brake (see ``CentrelineBrake``).
         """
         return self._filter_tick(x_hat, u_plan, t_meas, P_est, context, measured=x_hat)
 
@@ -383,8 +414,14 @@ class SafetyFilter:
                 )
                 residual = float(np.max(np.abs(states[0] - x_hat)))
 
+        usable = status
+        if self._sliding(x_hat):
+            # A stored plan predates the slide, and a new one may slip as much as the car
+            # does now, so either could let it grow. Use the terminal controller's feedback.
+            self._next = self.config.horizon
+            usable = status or 2
         mode, reason = self._supervisor.update(
-            status=status,
+            status=usable,
             solve_time_s=monotonic() - start,
             max_slack=max_slack,
             residual=residual,
@@ -399,10 +436,10 @@ class SafetyFilter:
                 self._have_plan = True
             self._plan[:] = inputs
             self._next = 1
+            self._plan_age_steps = 1
             action = self._plan[0]
         elif mode is FilterMode.BACKUP_TAIL:
-            action = self._plan[self._next]
-            self._next += 1
+            action = self._stored_input()
         else:
             self._have_plan = False
             emergency = None
