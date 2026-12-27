@@ -1,16 +1,18 @@
 # SafeFilter handoff
-Updated: 2026-12-26 | HEAD: the D49 commit on `feat/steering-lag-model` (not pushed) | Tree: clean
+Updated: 2026-12-27 | HEAD: the safety-test commit on `docs/safety-test-8808` (from `main`, not pushed) | Tree: clean except `deep-research/` (owner's, untracked)
 Plan: `docs/roadmap/EXECUTION_PLAN.md` (ledger is the state)
 
 ## Last session
-- Done: O1, G1. CLAIX bundle verified (14,373 files) and published in
-  `docs/results.md` §9, README, STATUS, report and slides.
+- Done: checked the deep-research report against the code; ran and recorded the large safety test (D49).
+- PR #3 (steering lag, D46-D49) is merged into `main` and CI passes there. PR #2 is still open, but its pandas fix is on `main`.
 - Blocked: none for the agent. O2-O7 are owner actions.
 
-## Next
-- No eligible agent row. PR #1 is merged and the docs site is live.
-- CI failed on `main` because `test_advantage.py` needs pandas. Branch
-  `fix/ci-pandas` fixes it; the owner pushes and merges it.
+## Next (proposed, owner has not approved the order)
+1. Enforce a deadline of about 18 ms and report it next to the current results. Needs a new seed and a pass rule fixed first.
+2. Log ensemble certainty instead of letting it trigger STOP.
+3. Test an EKF residual alarm offline on existing drive logs; drop it if AUROC is below 0.75.
+4. Test friction 0.4-0.6 before building a grip estimator.
+5. Test on a vehicle model not written here (CommonRoad, BSD). Then one large paired benchmark; CLAIX only there.
 
 ## Gates at HEAD
 - Docker (`safefilter:claix`), run in parts: all pass except
@@ -23,7 +25,7 @@ Plan: `docs/roadmap/EXECUTION_PLAN.md` (ledger is the state)
   these seeds to chase a pass.
 - 65 of 91 Hockenheim failures start 3,600-3,800 m into the lap. Replays point to
   the plant's steering lag, which the model lacks. Branch
-  `feat/steering-lag-model` (local, not pushed) adds it as an option, off by
+  `feat/steering-lag-model` (merged in PR #3) adds it as an option, off by
   default (D46). Keep it off: the 9/9 cars on track at 7.5 m/s relied partly on
   solver failures, which made the car follow stored plans back to the middle.
 - Fixed on the same branch, still off by default: force-change weight 1e-3 with the
@@ -50,9 +52,12 @@ Plan: `docs/roadmap/EXECUTION_PLAN.md` (ledger is the state)
   lower. Do not retune on masters 6606 and 7707.
 - Published configurations still replay 0.08 s stages in 0.02 s steps (BACKUP_TAIL). Fixing only that made more cars
   spin; changing it there is an owner decision, since it changes published behaviour.
+- Large safety test (1,000 cars, 8 tracks, D49 `46b07f2` against D48 `f1c8eb7`, master 8808) ran on this PC and passed on
+  2026-12-27: 0/1,000 bad, against 3/896. See D49. Raw data in `runs/claix-safety/results`, verdict in `verdict.txt` there.
+  Do not retune on master 8808 and do not run it again on CLAIX.
 - Local data was moved out of `runs/` into the owner's archive folder
   `safefilter-archive-2026-12-24` (next to the repo). Its README has restore steps
-  for the CLAIX evidence, policies, ensemble and Gazebo runs.
+  for the CLAIX evidence, policies, ensemble and Gazebo runs. On 2026-12-27 it was not at that path; ask the owner where it is.
 - `results/`, `original/` and raw logs exist only on CLAIX `$WORK`, which has no
   backup, and were not checked here.
 - Never push, tag, publish or set STATUS `done`.

@@ -373,6 +373,37 @@ Without the steering lag nothing changes, so published configurations keep the f
 clock of item 4. The warm start and the plan shift also count by stage; they only affect
 the solver's starting guess and are unchanged. Simulation only, not benchmark evidence.
 
+*Large safety test (2026-12-27), passed.* D49 (`46b07f2`) against D48 (`f1c8eb7`), both with the
+steering lag, `planning_friction` 0.65 and `lateral_margin_rate` 0.5. Master seed 8808, 1,000
+different cars, one run on one PC, pass rule fixed beforehand. The tracks were the four already used
+plus Budapest, Oschersleben, Silverstone and Zandvoort, which neither version had driven. A drive is
+bad if the car leaves the track, turns more than 1.2 rad from it, or is stopped at the end.
+
+| Rule | Result |
+|---|---|
+| At most 3 of 1,000 D49 drives bad | 0 (rate up to 0.37%, 95% Clopper-Pearson) |
+| No more bad drives than D48 on the 896 shared drives | 0 against 3 |
+
+| | Bends, D48 | Bends, D49 | Laps, D48 | Laps, D49 | Forced dips, D49 |
+|---|---|---|---|---|---|
+| Bad drives | 3/512 | 0/512 | 0/384 | 0/384 | 0/104 |
+| Over 1 m/s sideways | 44 | 0 | 0 | 3 | 7 |
+| Closer than 0.5 m to the edge | 41 | 1 | 62 | 0 | 0 |
+| Closest to the edge | 0.10 m | 0.42 m | 0.09 m | 0.62 m | 0.60 m |
+| Iterations exhausted (status 2) | 9.98% | 2.20% | 6.09% | 0.83% | 2.46% |
+| Mean speed | 8.71 m/s | 8.26 m/s | 8.99 m/s | 8.66 m/s | 8.01 m/s |
+| Filter steps over 20 ms | 5.4% | 4.0% | 3.7% | 2.1% | 4.5% |
+
+Bends used friction 0.65; laps and dips used friction as drawn (0.65-1.15). Laps were driven in 12
+separately started pieces. The three bad D48 drives slid in low-grip bends and got stuck; one also spun.
+
+Limits: 0 against 3 does not show fewer bad drives than D48 (exact McNemar p = 0.25). Drives in one
+bend are alike, so the bound describes these bends and tracks, not all roads. Friction below 0.65
+was not tested. The deadline was not enforced (`deadline_s` was 10 s), so late steps were still used
+and real-time operation is not shown. Status 2 still misses the 0.5% target. Published configurations
+are unchanged, and so are their results, including 91/100 on Hockenheim. Simulation only, not benchmark
+evidence. Do not retune on master 8808.
+
 ### D45 (proposed, owner decides): M6 coverage target
 
 The historical M6 results missed the 93.5–96.5% per-dimension gate:
