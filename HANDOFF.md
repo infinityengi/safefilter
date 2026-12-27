@@ -1,5 +1,5 @@
 # SafeFilter handoff
-Updated: 2026-12-27 | HEAD: the safety-test commit on `docs/safety-test-8808` (from `main`, not pushed) | Tree: clean except `deep-research/` (owner's, untracked)
+Updated: 2026-12-27 | HEAD: on `feat/solver-deadline` (on top of `docs/safety-test-8808`, not pushed) | Tree: clean except `deep-research/` (owner's, untracked)
 Plan: `docs/roadmap/EXECUTION_PLAN.md` (ledger is the state)
 
 ## Last session
@@ -8,7 +8,9 @@ Plan: `docs/roadmap/EXECUTION_PLAN.md` (ledger is the state)
 - Blocked: none for the agent. O2-O7 are owner actions.
 
 ## Next (proposed, owner has not approved the order)
-1. Enforce a deadline of about 18 ms and report it next to the current results. Needs a new seed and a pass rule fixed first.
+1. Deadline (D50) is built and passed calibration. Next: its validation, `runs/deadline-val`, master 9909, rule fixed in
+   `docs/private/PLAN.md`. 1,000 drives, about 7-8 h with two workers: `bash task.sh 0 2` and `bash task.sh 1 2` with
+   `TMPDIR=$PWD/scratch`, then `check.py`. Keep the PC otherwise idle.
 2. Log ensemble certainty instead of letting it trigger STOP.
 3. Test an EKF residual alarm offline on existing drive logs; drop it if AUROC is below 0.75.
 4. Test friction 0.4-0.6 before building a grip estimator.
@@ -17,7 +19,7 @@ Plan: `docs/roadmap/EXECUTION_PLAN.md` (ledger is the state)
 ## Gates at HEAD
 - Docker (`safefilter:claix`), run in parts: all pass except
   `test_mc_drives_ten_steps_with_frozen_sac` (SAC checkpoint hash), which also
-  fails without the branch's change. colcon: not rerun (no ROS change) | docs: ok | PDFs: 3 and 9 pages
+  fails without the branch's change. Rerun on 2026-12-27 for D50: 669 passed, that one failure, 5 skipped. colcon: not rerun (no ROS change) | docs: ok | PDFs: 3 and 9 pages
 
 ## Notes the next session must know
 - `M_full_quad` violated in 5/100 Spielberg and 91/100 Hockenheim two-lap
