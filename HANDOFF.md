@@ -10,7 +10,8 @@ Plan: `docs/roadmap/EXECUTION_PLAN.md` (ledger is the state)
 ## Next (proposed, owner has not approved the order)
 1. Deadline (D50) is built and passed calibration. Next: its validation, `runs/deadline-val`, master 9909, rule fixed in
    `docs/private/PLAN.md`. 1,000 drives, about 7-8 h with two workers: `bash task.sh 0 2` and `bash task.sh 1 2` with
-   `TMPDIR=$PWD/scratch`, then `check.py`. Keep the PC otherwise idle.
+   `TMPDIR=$PWD/scratch`, then `check.py`. Keep the PC otherwise idle. Started 2026-12-27 16:59 as user services
+   `sf-deadline-0` and `sf-deadline-1`, because systemd-oomd kills workers started inside the app.
 2. Log ensemble certainty instead of letting it trigger STOP.
 3. Test an EKF residual alarm offline on existing drive logs; drop it if AUROC is below 0.75.
 4. Test friction 0.4-0.6 before building a grip estimator.
@@ -55,11 +56,13 @@ Plan: `docs/roadmap/EXECUTION_PLAN.md` (ledger is the state)
 - Published configurations still replay 0.08 s stages in 0.02 s steps (BACKUP_TAIL). Fixing only that made more cars
   spin; changing it there is an owner decision, since it changes published behaviour.
 - Large safety test (1,000 cars, 8 tracks, D49 `46b07f2` against D48 `f1c8eb7`, master 8808) ran on this PC and passed on
-  2026-12-27: 0/1,000 bad, against 3/896. See D49. Raw data in `runs/claix-safety/results`, verdict in `verdict.txt` there.
+  2026-12-27: 0/1,000 bad, against 3/896. See D49. Verdict in `runs/claix-safety/verdict.txt`; raw data moved to
+  the same drive, `safefilter_resutls/safefilter-safety-8808-2026-12-27` (tar files, checksums verified).
   Do not retune on master 8808 and do not run it again on CLAIX.
 - Local data was moved out of `runs/` into the owner's archive folder
   `safefilter-archive-2026-12-24` (next to the repo). Its README has restore steps
-  for the CLAIX evidence, policies, ensemble and Gazebo runs. On 2026-12-27 it was not at that path; ask the owner where it is.
+  for the CLAIX evidence, policies, ensemble and Gazebo runs. Since then it is on the
+  external drive STORAGE A, `safefilter_resutls/safefilter-archive-2026-12-24` (seen 2026-12-27, contents not checked).
 - `results/`, `original/` and raw logs exist only on CLAIX `$WORK`, which has no
   backup, and were not checked here.
 - Never push, tag, publish or set STATUS `done`.
