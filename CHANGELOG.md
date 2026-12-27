@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Added `lateral_margin_m`, a fixed racing back-off from both track edges (steering-lag model only; 0.6 m there unless set). See D49.
 - Added `rear_slip_max`, a limit on planned rear-axle slip (steering-lag model only; 0.1 rad there unless set). While the car itself slips more, the terminal controller drives, and `CentrelineBrake` with `rear_slip_max` does not brake. See D49.
 - With the steering-lag model on, `BACKUP_TAIL` replays a stored plan on its own clock. Without it, coarse stages are still replayed too fast. See D49.
+- `AcadosRacingBackend` stops iterating before the filter deadline and returns status 7, so the backup acts in the same step instead of after a late solve. No effect while the deadline is not reached. See D50.
 - Recorded a 1,000-car simulation check of the steering-lag options: 0 bad drives, against 3 of 896 with the previous version (difference not significant). The deadline was not enforced, and published configurations are unchanged. See D49.
 - Added episode replay, lap-target measurement, and hard-infeasibility counts that distinguish solver statuses 4 and 9 from other failures.
 - Added a repeatable Gazebo sweep with manifest-based retries limited to pre-goal timeouts, signed clearance measurements, and timing and delay summaries.

@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from pathlib import Path
-from time import perf_counter
+from time import monotonic, perf_counter
 from uuid import uuid4
 
 import casadi as ca
@@ -293,6 +293,8 @@ class AcadosRacingBackend(SolverBackend):
         self._prox_ref = np.zeros(12)
         self._rti = config.solver_mode == "SQP_RTI"
         self._warm = False
+        self.stop_at: float | None = None
+        self._longest_s = 0.0
         self.solve_time_s = 0.0
         self.reason = ReasonCode.SOLVER_FAILED
 
@@ -392,6 +394,10 @@ class AcadosRacingBackend(SolverBackend):
         self._solver.reset()
         self._warm = False
 
+    def _out_of_time(self) -> bool:
+        """Whether one more iteration would probably end after ``stop_at``."""
+        return self.stop_at is not None and monotonic() + self._longest_s > self.stop_at
+
     @property
     def max_slack(self) -> float:
         """Maximum realized right/left relaxation in metres."""
@@ -404,7 +410,12 @@ class AcadosRacingBackend(SolverBackend):
         margins: FloatArray,
         params: FloatArray | None = None,
     ) -> tuple[int, FloatArray, FloatArray]:
-        """Return native-style status, nonlinear rollout and physical inputs."""
+        """Return native-style status, nonlinear rollout and physical inputs.
+
+        Set ``stop_at`` to a ``time.monotonic()`` instant to give up with status 7 before
+        an iteration that would probably end later. At least one iteration is tried
+        unless that instant has already passed.
+        """
         if x0.shape != (6,) or u_plan.shape != (2,):
             raise ValueError("x0 and u_plan must be Frenet state and input vectors")
         if (
@@ -414,6 +425,7 @@ class AcadosRacingBackend(SolverBackend):
         ):
             raise ValueError("params and margins must have shapes (N+1, 3) and (N+1, 2)")
         start = perf_counter()
+        self._longest_s = 0.0
         if not all(np.isfinite(a).all() for a in (params, margins, x0, u_plan)):
             return self._finish(1, start)
         if (margins < 0).any() or (params[:, 1:] < 0).any():
@@ -437,6 +449,8 @@ class AcadosRacingBackend(SolverBackend):
         solver = self._solver
         last_status = 2
         for attempt, use_warm in enumerate((True, False) if self._warm else (False,)):
+            if self._out_of_time():
+                return self._finish(7, start)
             if attempt > 0:
                 solver.reset()
             if use_warm:
@@ -467,6 +481,8 @@ class AcadosRacingBackend(SolverBackend):
             # A change in the active set can invalidate the RTI linearization.
             # Bound defect corrections; never promote an inconsistent QP to success.
             for _ in range((5 if use_warm else 8) if self._rti else 1):
+                if self._out_of_time():
+                    return self._finish(7, start)
                 status, admissible = self._iterate()
                 if status:
                     last_status = status
@@ -476,7 +492,7 @@ class AcadosRacingBackend(SolverBackend):
                     and self._terminal_ok()
                     and (not self._rti or solver.get_residuals(recompute=True)[1] <= self._eq_tol)
                 ):
-                    if pin and pinnable:
+                    if pin and pinnable and not self._out_of_time():
                         self._pinned(self._clipped, keep=True)
                     return self._finish(0, start)
             else:
@@ -541,6 +557,12 @@ class AcadosRacingBackend(SolverBackend):
 
     def _iterate(self) -> tuple[int, bool]:
         """Run the solver once; return its status and whether the rollout is admissible."""
+        begin = monotonic()
+        result = self._iterate_once()
+        self._longest_s = max(self._longest_s, monotonic() - begin)
+        return result
+
+    def _iterate_once(self) -> tuple[int, bool]:
         if self._corner is not None:
             # Anchor the proximal term at the linearization point: it damps the step but
             # has zero gradient there, so it does not move any converged solution.

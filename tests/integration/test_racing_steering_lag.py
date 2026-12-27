@@ -1,6 +1,7 @@
 """The racing solver's optional steering-lag model against the simulated car."""
 
 from pathlib import Path
+from time import monotonic, sleep
 
 import numpy as np
 import pytest
@@ -277,3 +278,30 @@ def test_tube_mpc_rejects_the_option() -> None:
             input_scales=[1000.0, 0.2],
             config=FilterConfig(**LAG),  # type: ignore[arg-type]
         )
+
+
+def test_solver_gives_up_before_the_step_must_end(
+    lag_solver: AcadosRacingBackend, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    x, u = np.array([0.0, 0.3, 0.0, 8.0, 0.0, 0.0]), np.array([500.0, 0.0])
+    lag_solver.reset_warm_start()
+    lag_solver.wheel_angle = 0.0
+    calls = []
+
+    def never_converges() -> tuple[int, bool]:
+        calls.append(None)
+        sleep(0.05)
+        return 0, False
+
+    monkeypatch.setattr(lag_solver, "_iterate_once", never_converges)
+    monkeypatch.setattr(lag_solver, "stop_at", monotonic() + 0.18)
+    assert lag_solver.solve(x, u, np.zeros((31, 2)), PARAMS)[0] == 7
+    assert monotonic() < lag_solver.stop_at
+    assert 1 <= len(calls) <= 3
+
+    monkeypatch.setattr(lag_solver, "stop_at", None)
+    calls.clear()
+    assert lag_solver.solve(x, u, np.zeros((31, 2)), PARAMS)[0] == 2
+    assert len(calls) > 3
+    monkeypatch.undo()
+    assert lag_solver.solve(x, u, np.zeros((31, 2)), PARAMS)[0] == 0

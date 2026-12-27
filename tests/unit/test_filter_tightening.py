@@ -54,6 +54,16 @@ def test_slow_preprocessing_triggers_deadline():
     assert result.total_time_s >= module.delay_s
 
 
+def test_solver_is_told_when_the_step_must_end():
+    sf, backend = setup_filter(deadline_s=0.5)
+    backend.stop_at = None
+    before = monotonic()
+
+    sf.filter(np.zeros(6), np.ones(2), before)
+
+    assert before + 0.5 <= backend.stop_at <= monotonic() + 0.5
+
+
 def test_nonfinite_solver_time_still_triggers_stop():
     sf, backend = setup_filter()
     backend.solve_time_s = np.nan

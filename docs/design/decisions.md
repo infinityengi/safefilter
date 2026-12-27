@@ -404,6 +404,32 @@ and real-time operation is not shown. Status 2 still misses the 0.5% target. Pub
 are unchanged, and so are their results, including 91/100 on Hockenheim. Simulation only, not benchmark
 evidence. Do not retune on master 8808.
 
+**D50 (The racing solver stops before the deadline).** Racing runs set `deadline_s` to 10 s or more,
+so late steps were used as if on time. In the D49 safety test 3.7% of steps took over 18 ms, and every
+solve that ran out of iterations did. A deadline alone rejects a late result, but only after the solver
+has finished; on a car that solve would also hold up the next step.
+
+`SafetyFilter` now gives the solver the time the step must end (`stop_at`), if the solver has that
+attribute. `AcadosRacingBackend` gives up with status 7 before an iteration that would probably end
+later, judged by the longest one so far in the same solve. The backup then acts in the same step. A
+single iteration cannot be interrupted, so rare overruns remain. With deadlines that are never reached,
+as in the published racing configurations, nothing changes.
+
+Trial with already-used calibration cars (master 3101), the same 64 drives per row (32 low-grip bends,
+24 lap pieces, 8 forced dips), lag, `planning_friction` 0.65, `lateral_margin_rate` 0.5, two drives at a
+time on one PC:
+
+| | Bad drives | Closest to the edge | Mean speed | Steps in fallback | Steps over 20 ms | p99 |
+|---|---|---|---|---|---|---|
+| No deadline | 0 | 0.42 m | 8.41 m/s | 7.0% | 3.21% | 25.6 ms |
+| 18 ms, late results rejected | 0 | 0.42 m | 8.46 m/s | 10.2% | 2.72% | 24.1 ms |
+| 18 ms, solver stops itself | 0 | 0.42 m | 8.47 m/s | 10.4% | 0.11% | 17.8 ms |
+
+Zero of 64 allows a rate of up to 5.6% (95% Clopper-Pearson). This is calibration, not validation.
+Step times are for the filter call on a desktop PC without a real-time kernel; the driver policy and
+the estimator update are not included. The simulated car still receives each command on time, so a
+remaining overrun is counted but does not delay the car.
+
 ### D45 (proposed, owner decides): M6 coverage target
 
 The historical M6 results missed the 93.5–96.5% per-dimension gate:
