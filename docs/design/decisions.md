@@ -430,6 +430,24 @@ Step times are for the filter call on a desktop PC without a real-time kernel; t
 the estimator update are not included. The simulated car still receives each command on time, so a
 remaining overrun is counted but does not delay the car.
 
+Validation on new cars (master 9909, 2026-12-27), code `5cb95ed`, 18 ms deadline, otherwise the options
+above. The rule was fixed before the run: at most 3 of 1,000 drives bad and at most 0.5% of all steps
+over 20 ms. Both parts passed. Each drive used a different car; every drive gave a result, without reruns.
+
+| | Bad drives | Closest to the edge | Mean speed | Steps in fallback | Steps over 20 ms | p99 | Longest step |
+|---|---|---|---|---|---|---|---|
+| Low-grip bends | 0/512 | 0.41 m | 8.34 m/s | 12.2% | 0.37% | 18.2 ms | 68 ms |
+| Lap pieces | 0/384 | 0.50 m | 8.69 m/s | 8.3% | 0.33% | 17.9 ms | 80 ms |
+| Forced dips | 0/104 | 0.45 m | 8.10 m/s | 11.4% | 0.18% | 17.9 ms | 74 ms |
+| All | 0/1,000 | 0.41 m | 8.45 m/s | 10.2% | 0.33% | 18.0 ms | 80 ms |
+
+Zero of 1,000 allows a rate of up to 0.37% (95% Clopper-Pearson). In 8 drives the car slid sideways at
+more than 1 m/s without leaving the track, spinning or getting stuck. The solver stopped itself in 3.7% of steps, and 1.0% of steps took over
+18 ms. There was no arm without the deadline on these cars, so this does not measure what the deadline
+costs. The longest step, 80 ms, is four control periods: this is not a hard real-time guarantee, and the
+cause of the longest steps was not traced. The limits on step times stated for the trial apply here too.
+Do not retune on master 9909.
+
 ### D45 (proposed, owner decides): M6 coverage target
 
 The historical M6 results missed the 93.5–96.5% per-dimension gate:

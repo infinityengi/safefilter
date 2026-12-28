@@ -1,21 +1,18 @@
 # SafeFilter handoff
-Updated: 2026-12-27 | HEAD: on `feat/solver-deadline` (on top of `docs/safety-test-8808`, not pushed) | Tree: clean except `deep-research/` (owner's, untracked)
+Updated: 2026-12-28 | HEAD: on `feat/solver-deadline` (on top of `docs/safety-test-8808`, not pushed) | Tree: clean except `deep-research/` (owner's, untracked)
 Plan: `docs/roadmap/EXECUTION_PLAN.md` (ledger is the state)
 
 ## Last session
-- Done: checked the deep-research report against the code; ran and recorded the large safety test (D49).
+- Done: checked the deep-research report against the code; ran and recorded the large safety test (D49); built, validated
+  and recorded the 18 ms deadline (D50).
 - PR #3 (steering lag, D46-D49) is merged into `main` and CI passes there. PR #2 is still open, but its pandas fix is on `main`.
 - Blocked: none for the agent. O2-O7 are owner actions.
 
 ## Next (proposed, owner has not approved the order)
-1. Deadline (D50) is built and passed calibration. Next: its validation, `runs/deadline-val`, master 9909, rule fixed in
-   `docs/private/PLAN.md`. 1,000 drives, about 7-8 h with two workers: `bash task.sh 0 2` and `bash task.sh 1 2` with
-   `TMPDIR=$PWD/scratch`, then `check.py`. Keep the PC otherwise idle. Started 2026-12-27 16:59 as user services
-   `sf-deadline-0` and `sf-deadline-1`, because systemd-oomd kills workers started inside the app.
-2. Log ensemble certainty instead of letting it trigger STOP.
-3. Test an EKF residual alarm offline on existing drive logs; drop it if AUROC is below 0.75.
-4. Test friction 0.4-0.6 before building a grip estimator.
-5. Test on a vehicle model not written here (CommonRoad, BSD). Then one large paired benchmark; CLAIX only there.
+1. Log ensemble certainty instead of letting it trigger STOP.
+2. Test an EKF residual alarm offline on existing drive logs; drop it if AUROC is below 0.75.
+3. Test friction 0.4-0.6 before building a grip estimator.
+4. Test on a vehicle model not written here (CommonRoad, BSD). Then one large paired benchmark; CLAIX only there.
 
 ## Gates at HEAD
 - Docker (`safefilter:claix`), run in parts: all pass except
@@ -59,6 +56,10 @@ Plan: `docs/roadmap/EXECUTION_PLAN.md` (ledger is the state)
   2026-12-27: 0/1,000 bad, against 3/896. See D49. Verdict in `runs/claix-safety/verdict.txt`; raw data moved to
   the same drive, `safefilter_resutls/safefilter-safety-8808-2026-12-27` (tar files, checksums verified).
   Do not retune on master 8808 and do not run it again on CLAIX.
+- Deadline validation (1,000 cars, code `5cb95ed`, 18 ms, master 9909) passed on 2026-12-27: 0/1,000 bad, 0.33% of
+  steps over 20 ms, longest 80 ms (cause not traced). See D50. Data and `verdict.txt` in `runs/deadline-val`, no
+  second copy yet. Do not retune on master 9909. Start long runs with `systemd-run --user`: systemd-oomd kills
+  workers started inside the app.
 - Local data was moved out of `runs/` into the owner's archive folder
   `safefilter-archive-2026-12-24` (next to the repo). Its README has restore steps
   for the CLAIX evidence, policies, ensemble and Gazebo runs. Since then it is on the
