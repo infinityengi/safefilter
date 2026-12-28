@@ -400,6 +400,8 @@ class SafetyFilter:
         if self._growth is not None and params is not None and not (invalid or stale):
             margins = self._grow(margins, params)
         if not (invalid or stale):
+            if hasattr(self.solver, "stop_at"):
+                self.solver.stop_at = start + self.config.deadline_s
             before_solve = monotonic()
             status, states, inputs = self.solver.solve(x_hat, proposal, margins, params)
             solve_time_s = float(getattr(self.solver, "solve_time_s", monotonic() - before_solve))

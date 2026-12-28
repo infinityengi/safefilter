@@ -373,6 +373,81 @@ Without the steering lag nothing changes, so published configurations keep the f
 clock of item 4. The warm start and the plan shift also count by stage; they only affect
 the solver's starting guess and are unchanged. Simulation only, not benchmark evidence.
 
+*Large safety test (2026-12-27), passed.* D49 (`46b07f2`) against D48 (`f1c8eb7`), both with the
+steering lag, `planning_friction` 0.65 and `lateral_margin_rate` 0.5. Master seed 8808, 1,000
+different cars, one run on one PC, pass rule fixed beforehand. The tracks were the four already used
+plus Budapest, Oschersleben, Silverstone and Zandvoort, which neither version had driven. A drive is
+bad if the car leaves the track, turns more than 1.2 rad from it, or is stopped at the end.
+
+| Rule | Result |
+|---|---|
+| At most 3 of 1,000 D49 drives bad | 0 (rate up to 0.37%, 95% Clopper-Pearson) |
+| No more bad drives than D48 on the 896 shared drives | 0 against 3 |
+
+| | Bends, D48 | Bends, D49 | Laps, D48 | Laps, D49 | Forced dips, D49 |
+|---|---|---|---|---|---|
+| Bad drives | 3/512 | 0/512 | 0/384 | 0/384 | 0/104 |
+| Over 1 m/s sideways | 44 | 0 | 0 | 3 | 7 |
+| Closer than 0.5 m to the edge | 41 | 1 | 62 | 0 | 0 |
+| Closest to the edge | 0.10 m | 0.42 m | 0.09 m | 0.62 m | 0.60 m |
+| Iterations exhausted (status 2) | 9.98% | 2.20% | 6.09% | 0.83% | 2.46% |
+| Mean speed | 8.71 m/s | 8.26 m/s | 8.99 m/s | 8.66 m/s | 8.01 m/s |
+| Filter steps over 20 ms | 5.4% | 4.0% | 3.7% | 2.1% | 4.5% |
+
+Bends used friction 0.65; laps and dips used friction as drawn (0.65-1.15). Laps were driven in 12
+separately started pieces. The three bad D48 drives slid in low-grip bends and got stuck; one also spun.
+
+Limits: 0 against 3 does not show fewer bad drives than D48 (exact McNemar p = 0.25). Drives in one
+bend are alike, so the bound describes these bends and tracks, not all roads. Friction below 0.65
+was not tested. The deadline was not enforced (`deadline_s` was 10 s), so late steps were still used
+and real-time operation is not shown. Status 2 still misses the 0.5% target. Published configurations
+are unchanged, and so are their results, including 91/100 on Hockenheim. Simulation only, not benchmark
+evidence. Do not retune on master 8808.
+
+**D50 (The racing solver stops before the deadline).** Racing runs set `deadline_s` to 10 s or more,
+so late steps were used as if on time. In the D49 safety test 3.7% of steps took over 18 ms, and every
+solve that ran out of iterations did. A deadline alone rejects a late result, but only after the solver
+has finished; on a car that solve would also hold up the next step.
+
+`SafetyFilter` now gives the solver the time the step must end (`stop_at`), if the solver has that
+attribute. `AcadosRacingBackend` gives up with status 7 before an iteration that would probably end
+later, judged by the longest one so far in the same solve. The backup then acts in the same step. A
+single iteration cannot be interrupted, so rare overruns remain. With deadlines that are never reached,
+as in the published racing configurations, nothing changes.
+
+Trial with already-used calibration cars (master 3101), the same 64 drives per row (32 low-grip bends,
+24 lap pieces, 8 forced dips), lag, `planning_friction` 0.65, `lateral_margin_rate` 0.5, two drives at a
+time on one PC:
+
+| | Bad drives | Closest to the edge | Mean speed | Steps in fallback | Steps over 20 ms | p99 |
+|---|---|---|---|---|---|---|
+| No deadline | 0 | 0.42 m | 8.41 m/s | 7.0% | 3.21% | 25.6 ms |
+| 18 ms, late results rejected | 0 | 0.42 m | 8.46 m/s | 10.2% | 2.72% | 24.1 ms |
+| 18 ms, solver stops itself | 0 | 0.42 m | 8.47 m/s | 10.4% | 0.11% | 17.8 ms |
+
+Zero of 64 allows a rate of up to 5.6% (95% Clopper-Pearson). This is calibration, not validation.
+Step times are for the filter call on a desktop PC without a real-time kernel; the driver policy and
+the estimator update are not included. The simulated car still receives each command on time, so a
+remaining overrun is counted but does not delay the car.
+
+Validation on new cars (master 9909, 2026-12-27), code `5cb95ed`, 18 ms deadline, otherwise the options
+above. The rule was fixed before the run: at most 3 of 1,000 drives bad and at most 0.5% of all steps
+over 20 ms. Both parts passed. Each drive used a different car; every drive gave a result, without reruns.
+
+| | Bad drives | Closest to the edge | Mean speed | Steps in fallback | Steps over 20 ms | p99 | Longest step |
+|---|---|---|---|---|---|---|---|
+| Low-grip bends | 0/512 | 0.41 m | 8.34 m/s | 12.2% | 0.37% | 18.2 ms | 68 ms |
+| Lap pieces | 0/384 | 0.50 m | 8.69 m/s | 8.3% | 0.33% | 17.9 ms | 80 ms |
+| Forced dips | 0/104 | 0.45 m | 8.10 m/s | 11.4% | 0.18% | 17.9 ms | 74 ms |
+| All | 0/1,000 | 0.41 m | 8.45 m/s | 10.2% | 0.33% | 18.0 ms | 80 ms |
+
+Zero of 1,000 allows a rate of up to 0.37% (95% Clopper-Pearson). In 8 drives the car slid sideways at
+more than 1 m/s without leaving the track, spinning or getting stuck. The solver stopped itself in 3.7% of steps, and 1.0% of steps took over
+18 ms. There was no arm without the deadline on these cars, so this does not measure what the deadline
+costs. The longest step, 80 ms, is four control periods: this is not a hard real-time guarantee, and the
+cause of the longest steps was not traced. The limits on step times stated for the trial apply here too.
+Do not retune on master 9909.
+
 ### D45 (proposed, owner decides): M6 coverage target
 
 The historical M6 results missed the 93.5–96.5% per-dimension gate:
